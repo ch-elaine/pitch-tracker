@@ -103,8 +103,7 @@ workflow is described in the `github-pages-deploy` skill). Set Vite's `base` to
 
 ## License
 
-Released under the [MIT License](LICENSE). If you find it useful, you can
-[support the project](https://www.paypal.com/donate/?hosted_button_id=KTU3Z5W6TSA7W).
+Released under the [MIT License](LICENSE).
 
 ## Changelog
 
@@ -161,6 +160,10 @@ All notable changes are documented here. Format based on
 - **2026-12-08** — Voice-character colors are now blue ↔ gray ↔ pink everywhere
   (timeline, pitch-range bands, pitch histogram, formant bars). The previous blue
   and teal for the two ends were too alike to tell apart reliably.
+
+#### Removed
+- **2026-12-08** — The PayPal donation links (navbar "Support" button, footer
+  link, and the readme's license section).
 
 #### Fixed
 - **2026-12-08** — The pulsing "recording" dot next to the status line was visible
