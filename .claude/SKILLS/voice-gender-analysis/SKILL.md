@@ -80,15 +80,20 @@ recording. Show confidence in the UI and dim/disclaim low-confidence results.
 
 ## Rendering (`src/ui/graphs/GenderGauge.ts`)
 
-Visualize the **continuous spectrum**, not just a label:
+Visualize the **continuous spectrum over time**, not just a label:
 
-- A horizontal gradient bar **Male — Androgynous — Female** with a marker at
-  `score` (map `[-1,+1]` → `[0%,100%]`). DaisyUI: a `range`-styled track or a
-  custom canvas bar; the marker as a `badge`.
-- Or three DaisyUI `radial-progress` / `progress` showing the soft membership of
-  each class (e.g. from distance to the three centers, normalized to sum to 1).
+- `VoiceTimeline` (canvas): the score from `voiceTimeline.ts` — the same model run
+  over a sliding ~1 s window — plotted against the recording's clock. Above the
+  neutral midline is feminine-leaning, below is masculine-leaning; the area
+  between line and midline is filled in that side's color. The whole-recording
+  `score` is a dashed reference line. The timeline lives in
+  `GenderResult.breakdown` and is recomputed for previews, never persisted.
+- A segmented bar with the share of voiced time in each zone (`voiceShares()`).
 - Show `medianF0`, label, and confidence in a DaisyUI `stat` block.
-- Theme-aware colors via CSS variables.
+- Colors come from the `--voice-masculine` / `--voice-neutral` /
+  `--voice-feminine` custom properties in `style.css`: two opposite hues with a
+  **neutral gray midpoint** (never a third hue for "androgynous"). Use them for
+  every voice-character visual so a color means the same thing everywhere.
 
 ## Framing (required in UI copy)
 

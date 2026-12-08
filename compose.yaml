@@ -1,0 +1,28 @@
+services:
+  # The production build, served by nginx.
+  #   docker compose up --build        ->  http://localhost:8080
+  app:
+    build: .
+    image: pitch-tracker
+    # The image only exists locally: build it, never look for it on a registry.
+    pull_policy: build
+    ports:
+      - "${PORT:-8080}:8080"
+    restart: unless-stopped
+
+  # Vite dev server with hot reload, for working on the code without installing
+  # Node on the host. Only starts when asked for:
+  #   docker compose --profile dev up dev   ->  http://localhost:5173
+  dev:
+    profiles: [dev]
+    build:
+      context: .
+      target: dev
+    ports:
+      - "5173:5173"
+    volumes:
+      - .:/app
+      # Keep the image's node_modules instead of the host's (which may be
+      # missing, or built for another OS). After changing dependencies, rebuild
+      # and renew it:  docker compose --profile dev up --build -V dev
+      - /app/node_modules

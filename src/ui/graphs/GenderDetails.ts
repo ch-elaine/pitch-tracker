@@ -1,6 +1,6 @@
 /** Transparency panel for the voice-character estimate: renders the actual data
  *  behind the score so the user can see how it was derived —
- *    1. F0 distribution histogram (every voiced frame), banded male/andro/female
+ *    1. F0 distribution histogram (every voiced frame), banded masc/andro/fem
  *    2. F1/F2 formants against the masculine→feminine reference ranges
  *    3. Score breakdown: F0 sub-score, formant sub-score, weights, blended result
  *
@@ -79,7 +79,8 @@ export class GenderDetails {
       const count = counts[i] ?? 0;
       if (count === 0) continue;
       const center = F0_MIN + ((i + 0.5) / F0_BINS) * (F0_MAX - F0_MIN);
-      ctx.fillStyle = center < maleMax ? c.info : center < femaleMin ? c.secondary : c.accent;
+      ctx.fillStyle =
+        center < maleMax ? c.masculine : center < femaleMin ? c.neutral : c.feminine;
       const barH = (count / maxCount) * plotH;
       ctx.fillRect(i * binW + 0.5, bottom - barH, binW - 1, barH);
     }
@@ -142,8 +143,9 @@ export class GenderDetails {
 
       // Masculine→feminine gradient band.
       const grad = ctx.createLinearGradient(x0, 0, x1, 0);
-      grad.addColorStop(0, c.info);
-      grad.addColorStop(1, c.accent);
+      grad.addColorStop(0, c.masculine);
+      grad.addColorStop(0.5, c.neutral);
+      grad.addColorStop(1, c.feminine);
       ctx.fillStyle = grad;
       ctx.globalAlpha = 0.4;
       ctx.fillRect(x0, cy - 5, x1 - x0, 10);

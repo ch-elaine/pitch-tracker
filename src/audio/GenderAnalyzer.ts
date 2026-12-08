@@ -1,35 +1,54 @@
-/** Accumulates voiced F0 values during a recording, then scores the voice on a
- *  continuous masculine↔androgynous↔feminine spectrum, optionally blending in a
- *  formant (Tier 2) estimate. The scoring model lives in genderModel.ts so the
- *  transparency graphs render the exact same math.
+/** Accumulates the per-frame F0 stream during a recording, then scores the voice
+ *  on a continuous masculine↔androgynous↔feminine spectrum, optionally blending
+ *  in a formant (Tier 2) estimate. The scoring model lives in genderModel.ts so
+ *  the transparency graphs render the exact same math.
+ *
+ *  Frames are kept with their timestamps so the same model can also be run over
+ *  a sliding window (voiceTimeline.ts) — the whole-clip score answers "how does
+ *  this voice sound", the timeline answers "where".
  *
  *  This is a perceptual ACOUSTIC heuristic — not a determination of gender
  *  identity (see the voice-gender-analysis skill). */
 
 import type { GenderResult } from '../lib/types';
-import type { FormantEstimate } from './FormantAnalyzer';
+import type { FormantAnalysis } from './FormantAnalyzer';
 import { GENDER_MODEL, f0ToScore, formantsToScore, scoreToLabel } from './genderModel';
+import { buildVoiceTimeline } from './voiceTimeline';
 
 /** Minimum voiced frames before a result is meaningful. */
 const MIN_VOICED_FRAMES = 12;
 
 export class GenderAnalyzer {
+  /** Every analyzed frame, voiced or not, in time order. */
+  private readonly times: number[] = [];
+  private readonly pitches: (number | null)[] = [];
+  /** The voiced subset, which is all the whole-clip statistics need. */
   private readonly f0s: number[] = [];
 
-  /** Feed each per-frame pitch reading (nulls are ignored). */
-  collect(hz: number | null): void {
-    if (hz !== null && hz >= 60 && hz <= 1000) this.f0s.push(hz);
+  /**
+   * Feed each per-frame pitch reading.
+   * @param hz  detected F0, or null for an unvoiced frame.
+   * @param tS  the frame's time in seconds from the start of the recording.
+   */
+  collect(hz: number | null, tS: number): void {
+    const voiced = hz !== null && hz >= 60 && hz <= 1000 ? hz : null;
+    this.times.push(tS);
+    this.pitches.push(voiced);
+    if (voiced !== null) this.f0s.push(voiced);
   }
 
   reset(): void {
+    this.times.length = 0;
+    this.pitches.length = 0;
     this.f0s.length = 0;
   }
 
   /**
    * Score the accumulated recording; null if too few voiced frames.
-   * @param formants optional F1/F2 estimate (Tier 2) blended into the score.
+   * @param formants  optional F1/F2 analysis (Tier 2) blended into the score.
+   * @param durationS clip length; defaults to the last frame's timestamp.
    */
-  analyze(formants?: FormantEstimate | null): GenderResult | null {
+  analyze(formants?: FormantAnalysis | null, durationS?: number): GenderResult | null {
     if (this.f0s.length < MIN_VOICED_FRAMES) return null;
 
     const sorted = [...this.f0s].sort((a, b) => a - b);
@@ -58,17 +77,27 @@ export class GenderAnalyzer {
       0.4 * countConfidence + 0.3 * spreadConfidence + 0.3 * agreementConfidence,
     );
 
+    const timeline = buildVoiceTimeline({
+      times: this.times,
+      pitches: this.pitches,
+      durationS: durationS ?? this.times[this.times.length - 1] ?? 0,
+      ...(formants ? { formantTrack: formants.track } : {}),
+      ...(formantScore !== undefined ? { fallbackFormantScore: formantScore } : {}),
+    });
+
     return {
       score,
       label: scoreToLabel(score),
       confidence,
       medianF0: Math.round(median),
       method,
-      ...(formants ? { formants } : {}),
+      // Only the medians: the per-frame track would bloat persisted records.
+      ...(formants ? { formants: { f1: formants.f1, f2: formants.f2 } } : {}),
       breakdown: {
         f0Samples: [...this.f0s],
         f0Score,
         ...(formantScore !== undefined ? { formantScore } : {}),
+        timeline,
       },
     };
   }

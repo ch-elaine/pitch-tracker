@@ -15,6 +15,7 @@ import { RecorderController } from './app/RecorderController';
 import { AudioCapture } from './audio/AudioCapture';
 import { PitchDetector } from './audio/PitchDetector';
 import { PitchStabilizer } from './audio/PitchStabilizer';
+import { PitchReadout } from './audio/PitchReadout';
 import { VolumeMeter } from './audio/VolumeMeter';
 import { GenderAnalyzer } from './audio/GenderAnalyzer';
 import { FormantAnalyzer } from './audio/FormantAnalyzer';
@@ -23,6 +24,7 @@ import { encodeToMp3 } from './audio/Mp3Encoder';
 import { IndexedDbRecordingStore } from './storage/RecordingStore';
 
 import { RecorderView } from './ui/RecorderView';
+import { NoiseControl } from './ui/NoiseControl';
 import { RecordingsList } from './ui/RecordingsList';
 import { Palette } from './ui/graphs/palette';
 import { PitchGraph } from './ui/graphs/PitchGraph';
@@ -52,6 +54,7 @@ function bootstrap(): void {
     capture,
     pitch: new PitchDetector(capture.fftSize),
     stabilizer: new PitchStabilizer(),
+    readout: new PitchReadout(),
     volume: new VolumeMeter(),
     gender: new GenderAnalyzer(),
     formant,
@@ -60,9 +63,10 @@ function bootstrap(): void {
     encodeMp3: encodeToMp3,
     state: new AppState(),
     view,
+    noise: new NoiseControl(),
     pitchGraph: new PitchGraph(byId<HTMLCanvasElement>('pitch-canvas'), palette),
     volumeGraph: new VolumeGraph(byId<HTMLCanvasElement>('volume-canvas'), palette),
-    gauge: new GenderGauge(),
+    gauge: new GenderGauge(palette),
     details: new GenderDetails(palette),
     list,
     notify: showAlert,

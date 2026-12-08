@@ -34,14 +34,17 @@ export class HoverTooltip {
     container.appendChild(this.el);
   }
 
-  /** Show at (x,y) in container CSS px; coordinates are clamped to stay inside. */
+  /** Show centred on (x,y) in container CSS px, nudged to stay fully inside. */
   show(text: string, x: number, y: number, bounds: { width: number; height: number }): void {
     this.el.textContent = text;
-    const clampedX = Math.max(28, Math.min(bounds.width - 28, x));
+    this.el.classList.remove('hidden');
+    // Measure after the text is set: the label's own width decides how close to
+    // an edge it may sit before it would be clipped.
+    const half = this.el.offsetWidth / 2 + 4;
+    const clampedX = Math.max(half, Math.min(bounds.width - half, x));
     const clampedY = Math.max(2, Math.min(bounds.height - 26, y));
     this.el.style.left = `${clampedX}px`;
     this.el.style.top = `${clampedY}px`;
-    this.el.classList.remove('hidden');
   }
 
   hide(): void {

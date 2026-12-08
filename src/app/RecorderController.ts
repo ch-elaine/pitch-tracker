@@ -1,6 +1,6 @@
 /** Orchestrates the recording lifecycle: starts capture, runs the single
- *  per-frame analysis loop (pitch + volume + gender accumulation), and on stop
- *  scores the voice, persists the recording, and refreshes the UI.
+ *  per-frame analysis loop (noise gate → pitch + volume + gender accumulation),
+ *  and on stop scores the voice, persists the recording, and refreshes the UI.
  *
  *  Depends only on abstractions/views passed in — no DSP math or DOM lives here
  *  (Dependency Inversion / Single Responsibility, see project-architecture). */
@@ -9,6 +9,9 @@ import type { AudioCapture } from '../audio/AudioCapture';
 import { CaptureError } from '../audio/AudioCapture';
 import type { PitchDetector } from '../audio/PitchDetector';
 import type { PitchStabilizer } from '../audio/PitchStabilizer';
+import type { PitchReadout } from '../audio/PitchReadout';
+import { NoiseGate } from '../audio/NoiseGate';
+import { NOISE_PROFILES, type NoiseReductionLevel } from '../audio/noiseReduction';
 import type { VolumeMeter } from '../audio/VolumeMeter';
 import { dbToPercent } from '../audio/VolumeMeter';
 import type { GenderAnalyzer } from '../audio/GenderAnalyzer';
@@ -30,6 +33,7 @@ export interface RecorderDeps {
   capture: AudioCapture;
   pitch: PitchDetector;
   stabilizer: PitchStabilizer;
+  readout: PitchReadout;
   volume: VolumeMeter;
   gender: GenderAnalyzer;
   formant: FormantAnalyzer;
@@ -38,6 +42,8 @@ export interface RecorderDeps {
   encodeMp3: Mp3Encode;
   state: AppState;
   view: RecorderView;
+  /** The user's noise-reduction choice (read when a take starts). */
+  noise: { readonly level: NoiseReductionLevel; setEnabled(enabled: boolean): void };
   pitchGraph: PitchGraph;
   volumeGraph: VolumeGraph;
   gauge: GenderGauge;
@@ -47,13 +53,16 @@ export interface RecorderDeps {
 }
 
 /** How often the numeric readouts refresh (ms). The graphs render every frame;
- *  the text updates slower so the digits are readable instead of strobing. */
-const STAT_UPDATE_MS = 100;
+ *  text that changes more than about three times a second can't be read. */
+const STAT_UPDATE_MS = 300;
 
 export class RecorderController {
   private rafId = 0;
   private startedAt = new Date();
   private lastStatAt = 0;
+  /** Noise settings for the take in progress (fixed when the mic is opened). */
+  private noiseLevel: NoiseReductionLevel = 'off';
+  private gate: NoiseGate | null = null;
 
   constructor(private readonly d: RecorderDeps) {}
 
@@ -74,11 +83,23 @@ export class RecorderController {
     this.d.state.set('requesting');
     this.resetForNewTake();
 
+    this.noiseLevel = this.d.noise.level;
+    const profile = NOISE_PROFILES[this.noiseLevel];
+    this.gate = profile.gateMarginDb === null ? null : new NoiseGate(profile.gateMarginDb);
+    this.d.noise.setEnabled(false);
+
     try {
-      await this.d.capture.start();
+      await this.d.capture.start(profile);
     } catch (err) {
       this.handleStartError(err);
       return;
+    }
+    if (this.d.capture.browserSuppressionDeclined) {
+      this.d.notify(
+        'This browser did not turn on its microphone noise suppression. ' +
+          'The rumble filter and noise gate are still active.',
+        'info',
+      );
     }
 
     this.startedAt = new Date();
@@ -91,26 +112,36 @@ export class RecorderController {
   private loop = (): void => {
     const frame = this.d.capture.readFrame();
     const sampleRate = this.d.capture.sampleRate;
+    const now = this.d.capture.elapsedMs();
+    const seconds = now / 1000;
 
-    const rawHz = this.d.pitch.detect(frame, sampleRate);
-    const hz = this.d.stabilizer.push(rawHz); // smoothed + gap-bridged for display
+    // Loudness first: the gate needs it to decide whether this frame is voice
+    // or just the room, and only voice is worth pitch-tracking.
     const vol = this.d.volume.measure(frame);
+    const isSignal = this.gate ? this.gate.process(vol.instantDb, now) : true;
+    const rawHz = isSignal ? this.d.pitch.detect(frame, sampleRate) : null;
+    const hz = this.d.stabilizer.push(rawHz); // smoothed + gap-bridged for display
 
     // Gender uses the RAW stream so held/duplicated values don't bias the median.
-    this.d.gender.collect(rawHz);
+    this.d.gender.collect(rawHz, seconds);
+    this.d.readout.push(rawHz, now);
 
     // Graphs render every frame for smoothness, on the stabilized pitch.
-    this.d.pitchGraph.push(hz);
-    this.d.volumeGraph.push(vol.db);
+    this.d.pitchGraph.push(seconds, hz);
+    this.d.volumeGraph.push(seconds, vol.db, this.gate?.thresholdDb ?? null);
     this.d.pitchGraph.render();
     this.d.volumeGraph.render();
 
     // Numeric readouts refresh on a slower cadence so the digits stay readable.
-    const now = this.d.capture.elapsedMs();
     if (now - this.lastStatAt >= STAT_UPDATE_MS) {
       this.lastStatAt = now;
+      const reading = this.d.readout.read(now);
       this.d.view.updateTime(now);
-      this.d.view.updatePitch(hz, hz === null ? null : hzToNoteName(hz));
+      this.d.view.updatePitch(
+        reading.hz,
+        reading.hz === null ? null : hzToNoteName(reading.hz),
+        reading.stale ? 'held' : 'live',
+      );
       this.d.view.updateVolume(vol.db, vol.percent, vol.clipping);
     }
 
@@ -133,16 +164,16 @@ export class RecorderController {
       return;
     }
 
+    // Swap the scrolling window for the whole take, so the graphs share one
+    // time axis with the voice-character timeline below them.
+    const durationS = result.durationMs / 1000;
+    this.d.pitchGraph.showAll(durationS);
+    this.d.volumeGraph.showAll(durationS);
+
     // Estimate formants (Tier 2) from the recorded clip, then score the voice.
     const formants = await safe(() => this.d.formant.analyze(result.blob), null);
-    const gender = this.d.gender.analyze(formants);
-    if (gender) {
-      this.d.gauge.show(gender);
-      this.d.details.show(gender);
-    } else {
-      this.d.gauge.showInsufficient();
-      this.d.details.hide();
-    }
+    const gender = this.d.gender.analyze(formants, durationS);
+    this.showGender(gender, durationS);
 
     const recording: StoredRecording = {
       id: crypto.randomUUID(),
@@ -154,6 +185,7 @@ export class RecorderController {
       // Persist only the summary — the breakdown's raw per-frame samples would
       // bloat storage and are only needed for the live transparency panel.
       ...(gender ? { gender: stripBreakdown(gender) } : {}),
+      noiseReduction: this.noiseLevel,
     };
 
     try {
@@ -192,24 +224,18 @@ export class RecorderController {
     const rec = await this.d.store.get(id);
     if (!rec) return;
 
-    const data = await safe(() => this.d.offline.analyze(rec.blob), null);
+    // Re-run with the noise settings the take was made with, so the preview
+    // matches what was shown at the time (older takes had none).
+    const profile = NOISE_PROFILES[rec.noiseReduction ?? 'off'];
+    const data = await safe(() => this.d.offline.analyze(rec.blob, profile), null);
     if (!data) {
       this.d.notify('Could not analyze this recording.', 'error');
       return;
     }
 
-    this.d.pitchGraph.loadSeries(data.pitch);
-    this.d.volumeGraph.loadSeries(data.volume);
-
-    if (data.gender) {
-      this.d.gauge.show(data.gender);
-      this.d.details.show(data.gender);
-      this.d.view.updatePitch(data.gender.medianF0, hzToNoteName(data.gender.medianF0));
-    } else {
-      this.d.gauge.showInsufficient();
-      this.d.details.hide();
-      this.d.view.updatePitch(null, null);
-    }
+    this.d.pitchGraph.loadSeries(data.times, data.pitch, data.durationS);
+    this.d.volumeGraph.loadSeries(data.times, data.volume, data.gate, data.durationS);
+    this.showGender(data.gender, data.durationS);
 
     this.d.view.updateTime(rec.durationMs);
     this.d.view.updateVolume(data.medianDb, dbToPercent(data.medianDb));
@@ -222,10 +248,24 @@ export class RecorderController {
     this.d.list.render(await this.d.store.list());
   }
 
+  /** Fill (or blank) the voice-character card and the pitch readout from a result. */
+  private showGender(gender: GenderResult | null, durationS: number): void {
+    if (gender) {
+      this.d.gauge.show(gender, durationS);
+      this.d.details.show(gender);
+      this.d.view.updatePitch(gender.medianF0, hzToNoteName(gender.medianF0), 'median');
+    } else {
+      this.d.gauge.showInsufficient();
+      this.d.details.hide();
+      this.d.view.updatePitch(null, null);
+    }
+  }
+
   private resetForNewTake(): void {
     this.lastStatAt = 0;
     this.d.gender.reset();
     this.d.stabilizer.reset();
+    this.d.readout.reset();
     this.d.volume.reset();
     this.d.pitchGraph.clear();
     this.d.volumeGraph.clear();
@@ -236,6 +276,7 @@ export class RecorderController {
 
   private cleanupAfterStop(): void {
     this.d.capture.dispose();
+    this.d.noise.setEnabled(true);
     this.d.view.setStatus('Ready to record');
   }
 
@@ -244,6 +285,7 @@ export class RecorderController {
       err instanceof CaptureError ? err.message : 'Could not start recording.';
     this.d.notify(message, 'error');
     this.d.capture.dispose();
+    this.d.noise.setEnabled(true);
     this.d.view.setState('idle');
     this.d.state.set('idle');
   }

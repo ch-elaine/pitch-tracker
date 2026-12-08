@@ -13,6 +13,17 @@ export interface FormantEstimate {
   f2: number;
 }
 
+/** One analyzed frame's formants, stamped with the frame's centre time (s). */
+export interface FormantFrame extends FormantEstimate {
+  t: number;
+}
+
+/** Whole-clip medians plus the frames behind them, in time order — the track
+ *  lets the voice timeline score formants window by window. */
+export interface FormantAnalysis extends FormantEstimate {
+  track: FormantFrame[];
+}
+
 const TARGET_SR = 11025; // formants of interest live below ~3.5 kHz
 const FRAME = 512; // ~46 ms at 11 kHz
 const HOP = 256;
@@ -25,7 +36,7 @@ const F1_RANGE: [number, number] = [200, 1100];
 const F2_RANGE: [number, number] = [800, 3000];
 
 export class FormantAnalyzer {
-  async analyze(blob: Blob): Promise<FormantEstimate | null> {
+  async analyze(blob: Blob): Promise<FormantAnalysis | null> {
     const { samples, sampleRate } = await decodeMono(blob);
     if (samples.length < FRAME * 2) return null;
 
@@ -49,8 +60,7 @@ export class FormantAnalyzer {
     if (maxRms === 0) return null;
     const gate = maxRms * ENERGY_GATE;
 
-    const f1s: number[] = [];
-    const f2s: number[] = [];
+    const track: FormantFrame[] = [];
     let frameIndex = 0;
     const frame = new Float64Array(FRAME);
     for (let start = 0; start + FRAME <= signal.length; start += HOP, frameIndex++) {
@@ -61,14 +71,15 @@ export class FormantAnalyzer {
       if ((autocorr[0] ?? 0) === 0) continue;
       const lpc = levinsonDurbin(autocorr, order);
       const formants = formantsFromLpc(lpc, sampleRate);
-      if (formants) {
-        f1s.push(formants.f1);
-        f2s.push(formants.f2);
-      }
+      if (formants) track.push({ t: (start + FRAME / 2) / sampleRate, ...formants });
     }
 
-    if (f1s.length < MIN_VOICED_FRAMES) return null;
-    return { f1: Math.round(median(f1s)), f2: Math.round(median(f2s)) };
+    if (track.length < MIN_VOICED_FRAMES) return null;
+    return {
+      f1: Math.round(median(track.map((f) => f.f1))),
+      f2: Math.round(median(track.map((f) => f.f2))),
+      track,
+    };
   }
 }
 

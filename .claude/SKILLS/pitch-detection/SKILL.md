@@ -75,13 +75,17 @@ Show the current note + cents-off-pitch in a DaisyUI `stat` next to the graph.
 ## Live pitch graph (`src/ui/graphs/PitchGraph.ts`)
 
 - **Canvas**, not SVG/DOM — it updates ~60fps for the whole recording.
-- Ring buffer of the last N frames; `push(hz | null)` then draw on the rAF tick
+- Time-stamped samples; `push(seconds, hz | null)` then draw on the rAF tick
   from [[audio-capture]] (the graph does not own its own loop).
-- **Y axis on a log scale** (musical pitch is logarithmic) spanning ~65 Hz (C2)
-  to ~1000 Hz; draw faint horizontal gridlines at octave notes.
+- **Linear Y axis in Hz with round gridlines** (50, 100, … 350): readers think of
+  speaking pitch in Hz, and octave values (65, 131, 262 …) read as arbitrary.
+  The top grows in round steps when the voice exceeds 350 Hz.
+- Shade the model's masculine / androgynous / feminine pitch ranges
+  (`f0BandThresholds()`) behind the line, named on the rail beside the plot.
 - Skip line segments where the value is `null` so unvoiced gaps show as breaks.
-- Auto-scale time window so the full recording stays visible, or scroll a fixed
-  window — pick one and keep it consistent with [[volume-detection]]'s graph.
+- Scroll a fixed 10 s window while recording; fit the whole take to the width
+  once it stops. All time-based graphs draw inside the shared `TimePlot` frame
+  so their axes line up — keep [[volume-detection]]'s graph on the same window.
 - Respect device pixel ratio: size the canvas backing store by `devicePixelRatio`
   for crispness on mobile/retina.
 - Colors via CSS variables so DaisyUI themes apply (read `--p`, `--bc`, etc.).

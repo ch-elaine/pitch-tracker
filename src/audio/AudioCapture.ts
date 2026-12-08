@@ -3,6 +3,7 @@
  *  No DOM, no DSP — just capture plumbing and lifecycle (see audio-capture skill). */
 
 import fixWebmDuration from 'fix-webm-duration';
+import { NOISE_PROFILES, createRumbleFilter, type NoiseProfile } from './noiseReduction';
 
 export interface CaptureResult {
   blob: Blob;
@@ -46,23 +47,34 @@ export class AudioCapture {
   /** The mimeType we requested; the authoritative fallback when the recorder
    *  reports an empty `mimeType` (some iOS/WebKit versions do). */
   private requestedMime: string | undefined;
+  private suppressionDeclined = false;
 
   /** Effective sample rate of the capture graph (falls back to 44.1k pre-start). */
   get sampleRate(): number {
     return this.ctx?.sampleRate ?? 44100;
   }
 
-  async start(): Promise<void> {
+  /** True if the last start() asked the browser for noise suppression and the
+   *  browser reported that it did not turn it on. */
+  get browserSuppressionDeclined(): boolean {
+    return this.suppressionDeclined;
+  }
+
+  /** @param noise what to filter (see noiseReduction.ts); defaults to nothing. */
+  async start(noise: NoiseProfile = NOISE_PROFILES.off): Promise<void> {
     if (!window.isSecureContext) {
       throw new CaptureError('Microphone requires HTTPS or localhost.', 'insecure');
     }
 
     try {
-      // Raw signal: speech-enhancement features corrupt pitch/volume measurement.
+      // Echo cancellation and auto-gain stay off whatever the level: the first
+      // warps the spectrum, the second makes loudness readings meaningless.
+      // Noise suppression is the user's call — it is the one browser feature
+      // that cleans the recording itself, at a small cost in measurement purity.
       this.stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: false,
-          noiseSuppression: false,
+          noiseSuppression: noise.browserSuppression,
           autoGainControl: false,
           channelCount: 1,
         },
@@ -71,6 +83,11 @@ export class AudioCapture {
       throw this.toCaptureError(err);
     }
 
+    // The constraint is a request, not a guarantee; note when it was not honoured
+    // so the UI can say so. (Browsers that don't report the setting are trusted.)
+    const applied = this.stream.getAudioTracks()[0]?.getSettings().noiseSuppression;
+    this.suppressionDeclined = noise.browserSuppression && applied === false;
+
     this.ctx = new AudioContext();
     await this.ctx.resume();
 
@@ -78,7 +95,14 @@ export class AudioCapture {
     this.analyser = this.ctx.createAnalyser();
     this.analyser.fftSize = this.fftSize;
     this.analyser.smoothingTimeConstant = 0; // raw frames; we smooth downstream
-    source.connect(this.analyser);
+    if (noise.rumbleCutoffHz === null) {
+      source.connect(this.analyser);
+    } else {
+      // Analysis path only: the recorder below still gets the unfiltered stream.
+      const filter = createRumbleFilter(this.ctx, noise.rumbleCutoffHz);
+      source.connect(filter.input);
+      filter.output.connect(this.analyser);
+    }
     // Intentionally NOT connected to ctx.destination — avoids echoing mic to speakers.
 
     this.requestedMime = pickMimeType();

@@ -43,9 +43,21 @@ export class RecorderView {
     this.statTime.textContent = formatElapsed(elapsedMs);
   }
 
-  updatePitch(hz: number | null, note: string | null): void {
+  /**
+   * @param hz    the value to show, or null for none.
+   * @param note  its nearest note name.
+   * @param state 'live' (default) for a current reading; 'held' dims a value
+   *              carried over a pause; 'median' labels a whole-recording figure.
+   */
+  updatePitch(
+    hz: number | null,
+    note: string | null,
+    state: 'live' | 'held' | 'median' = 'live',
+  ): void {
     this.statPitch.textContent = hz === null ? '—' : `${Math.round(hz)}`;
-    this.statNote.textContent = note ?? 'no note';
+    this.statPitch.classList.toggle('opacity-40', state === 'held');
+    const parts = ['Hz', ...(note ? [note] : []), ...(state === 'median' ? ['median'] : [])];
+    this.statNote.textContent = parts.join(' · ');
   }
 
   updateVolume(db: number | null, percent: number, clipping = false): void {

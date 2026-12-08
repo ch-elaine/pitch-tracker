@@ -10,6 +10,38 @@
   }
 }
 
+/* Voice-character colors, shared by the canvas graphs (read through
+   ui/graphs/palette.ts) and the DOM pieces below, so a band is the same color
+   wherever it appears. Two opposite hues with a neutral gray between them: the
+   scale has a midpoint ("androgynous") that must not read as a third pole.
+   The pair was checked for color-blind separation against both themes. */
+:root {
+  --voice-masculine: var(--color-info);
+  --voice-feminine: var(--color-secondary);
+  --voice-neutral: color-mix(in oklab, var(--color-base-content) 42%, var(--color-base-200));
+}
+
+/* On the dark surface the stock info blue is brighter than the pink beside it;
+   pull it toward the surface so the two poles carry equal weight. */
+:root[data-theme="dark"] {
+  --voice-masculine: color-mix(in oklab, var(--color-info) 88%, var(--color-base-200));
+}
+
+/* Fills for the share-of-time bar and its legend. Label ink is chosen per fill
+   for contrast (dark on the blue, white on the pink and the gray). */
+.voice-fill-masculine {
+  background-color: var(--voice-masculine);
+  color: #0b0b0b;
+}
+.voice-fill-neutral {
+  background-color: var(--voice-neutral);
+  color: #fff;
+}
+.voice-fill-feminine {
+  background-color: var(--voice-feminine);
+  color: #fff;
+}
+
 /* Canvas graphs fill their card and stay crisp; sizing handled in JS via DPR. */
 .graph-canvas {
   display: block;

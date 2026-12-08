@@ -1,147 +1,189 @@
-/** Scrolling volume graph (filled area) on a linear dBFS Y axis with gridline
- *  labels and a hover crosshair/tooltip. Render-only; the controller pushes
- *  per-frame dBFS values and calls render(); hovering also triggers render. */
+/** Loudness over time (filled area) on a linear dBFS axis, in the same frame and
+ *  time window as the pitch graph so the two read as a synchronized pair.
+ *
+ *  When noise reduction is on, the noise gate's threshold is drawn as a dashed
+ *  line: sound below it is treated as background and not pitch-tracked, so the
+ *  line shows what the setting is actually doing.
+ *
+ *  Render-only; the controller pushes per-frame values and calls render();
+ *  hovering also triggers a render. */
 
-import { ResponsiveCanvas } from './ResponsiveCanvas';
-import { GraphPointer, HoverTooltip } from './interaction';
+import { TimePlot, condense, lowerBound, nearestIndex } from './TimePlot';
 import type { Palette } from './palette';
+import { formatClock } from '../../lib/time';
 
 const FLOOR_DB = -60;
 const CEIL_DB = 0;
-const CAPACITY = 600;
 const GRID_DB = [0, -20, -40, -60];
-// Vertical insets so the top/bottom gridline labels aren't clipped.
-const PAD_TOP = 9;
-const PAD_BOTTOM = 12;
+
+const clampDb = (db: number): number =>
+  Number.isFinite(db) ? Math.max(FLOOR_DB, Math.min(CEIL_DB, db)) : FLOOR_DB;
 
 export class VolumeGraph {
-  private readonly canvas: ResponsiveCanvas;
-  private readonly pointer: GraphPointer;
-  private readonly tooltip: HoverTooltip;
+  private readonly plot: TimePlot;
+  private readonly times: number[] = [];
   private readonly values: number[] = [];
-  /** See PitchGraph: fit-to-width for preview vs. scrolling window for live. */
-  private fitMode = false;
+  private readonly gate: (number | null)[] = [];
 
   constructor(canvasEl: HTMLCanvasElement, private readonly palette: Palette) {
-    this.canvas = new ResponsiveCanvas(canvasEl, () => this.render());
-    const container = canvasEl.parentElement ?? canvasEl;
-    this.tooltip = new HoverTooltip(container);
-    this.pointer = new GraphPointer(canvasEl, () => this.render());
-  }
-
-  push(db: number): void {
-    this.fitMode = false;
-    const clamped = Number.isFinite(db) ? Math.max(FLOOR_DB, Math.min(CEIL_DB, db)) : FLOOR_DB;
-    this.values.push(clamped);
-    if (this.values.length > CAPACITY) this.values.shift();
-  }
-
-  /** Replace the buffer with a complete series and render it scaled to width. */
-  loadSeries(values: number[]): void {
-    this.values.length = 0;
-    for (const db of values) {
-      this.values.push(Number.isFinite(db) ? Math.max(FLOOR_DB, Math.min(CEIL_DB, db)) : FLOOR_DB);
-    }
-    this.fitMode = true;
+    this.plot = new TimePlot(canvasEl, palette, () => this.render());
     this.render();
   }
 
-  clear(): void {
-    this.values.length = 0;
-    this.fitMode = false;
-    this.tooltip.hide();
-    this.canvas.clear();
+  /**
+   * Append one live frame.
+   * @param tS     seconds since the recording started.
+   * @param db     smoothed loudness (dBFS).
+   * @param gateDb the noise gate's threshold right now, or null if none.
+   */
+  push(tS: number, db: number, gateDb: number | null = null): void {
+    this.times.push(tS);
+    this.values.push(clampDb(db));
+    this.gate.push(gateDb === null ? null : clampDb(gateDb));
+    this.plot.live(tS);
   }
 
-  private yForDb(db: number): number {
-    const t = (db - FLOOR_DB) / (CEIL_DB - FLOOR_DB);
-    const usable = Math.max(1, this.canvas.height - PAD_TOP - PAD_BOTTOM);
-    return PAD_TOP + usable * (1 - Math.max(0, Math.min(1, t)));
+  /** Stop scrolling and show everything recorded so far, start to finish. */
+  showAll(durationS: number): void {
+    this.plot.fitTo(durationS);
+    this.render();
+  }
+
+  /** Replace the data with a complete series and show it start to finish. */
+  loadSeries(
+    times: readonly number[],
+    values: readonly number[],
+    gate: readonly (number | null)[],
+    durationS: number,
+  ): void {
+    this.times.length = 0;
+    this.values.length = 0;
+    this.gate.length = 0;
+    for (let i = 0; i < times.length; i++) {
+      const gateDb = gate[i] ?? null;
+      this.times.push(times[i] ?? 0);
+      this.values.push(clampDb(values[i] ?? FLOOR_DB));
+      this.gate.push(gateDb === null ? null : clampDb(gateDb));
+    }
+    this.showAll(durationS);
+  }
+
+  clear(): void {
+    this.times.length = 0;
+    this.values.length = 0;
+    this.gate.length = 0;
+    this.plot.live(0);
+    this.render();
   }
 
   render(): void {
-    const { ctx, width, height } = this.canvas;
-    const colors = this.palette.current;
-    this.canvas.clear();
-
-    // dBFS gridlines + labels.
-    ctx.strokeStyle = colors.grid;
-    ctx.lineWidth = 1;
-    ctx.fillStyle = colors.baseContent;
-    ctx.globalAlpha = 0.55;
-    ctx.font = '10px system-ui, sans-serif';
-    ctx.textBaseline = 'middle';
-    for (const db of GRID_DB) {
-      const y = Math.round(this.yForDb(db)) + 0.5;
-      ctx.beginPath();
-      ctx.moveTo(30, y);
-      ctx.lineTo(width, y);
-      ctx.stroke();
-      ctx.fillText(`${db}`, 2, y);
+    const { plot } = this;
+    if (!plot.begin()) {
+      plot.hideHover();
+      return;
     }
-    ctx.globalAlpha = 1;
+    const { ctx } = plot;
+    const { x0, x1, y0, y1 } = plot.rect;
+    const colors = this.palette.current;
+    const yFor = (db: number): number =>
+      y1 - ((db - FLOOR_DB) / (CEIL_DB - FLOOR_DB)) * (y1 - y0);
 
-    const n = this.values.length;
-    const step = width / ((this.fitMode ? Math.max(2, n) : CAPACITY) - 1);
+    plot.drawValueAxis(GRID_DB.map((db) => ({ y: yFor(db), label: String(db) })));
+    plot.drawTimeAxis();
+
+    const [t0, t1] = plot.domain;
+    const from = lowerBound(this.times, t0);
+    const to = lowerBound(this.times, t1 + 1e-6);
+    const maxPoints = (x1 - x0) * 2;
+    const level = condense(this.times, this.values, from, to, maxPoints, 'max');
+    const gate = condense(this.times, this.gate, from, to, maxPoints, 'mean');
+    const n = level.t.length;
 
     if (n >= 2) {
-      ctx.beginPath();
-      ctx.moveTo(0, height);
-      for (let i = 0; i < n; i++) ctx.lineTo(i * step, this.yForDb(this.values[i] ?? FLOOR_DB));
-      ctx.lineTo((n - 1) * step, height);
-      ctx.closePath();
-      ctx.fillStyle = colors.primary;
-      ctx.globalAlpha = 0.25;
-      ctx.fill();
-      ctx.globalAlpha = 1;
+      plot.clipped(() => {
+        // A light wash under the line; the line itself carries the reading.
+        ctx.beginPath();
+        ctx.moveTo(plot.xFor(level.t[0] ?? 0), y1);
+        for (let i = 0; i < n; i++) {
+          ctx.lineTo(plot.xFor(level.t[i] ?? 0), yFor(level.v[i] ?? FLOOR_DB));
+        }
+        ctx.lineTo(plot.xFor(level.t[n - 1] ?? 0), y1);
+        ctx.closePath();
+        ctx.fillStyle = this.palette.tint('primary', 0.12);
+        ctx.fill();
 
-      ctx.strokeStyle = colors.primary;
-      ctx.lineWidth = 2;
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      for (let i = 0; i < n; i++) {
-        const x = i * step;
-        const y = this.yForDb(this.values[i] ?? FLOOR_DB);
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.stroke();
+        ctx.strokeStyle = colors.primary;
+        ctx.lineWidth = 2;
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        for (let i = 0; i < n; i++) {
+          const x = plot.xFor(level.t[i] ?? 0);
+          const y = yFor(level.v[i] ?? FLOOR_DB);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+
+        // Dashed, because it is a threshold rather than a measurement.
+        ctx.strokeStyle = colors.label;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        let drawing = false;
+        for (let i = 0; i < gate.t.length; i++) {
+          const db = gate.v[i];
+          if (db == null) {
+            drawing = false;
+            continue;
+          }
+          const x = plot.xFor(gate.t[i] ?? 0);
+          const y = yFor(db);
+          if (drawing) ctx.lineTo(x, y);
+          else ctx.moveTo(x, y);
+          drawing = true;
+        }
+        ctx.stroke();
+      });
     }
 
-    this.drawHover(step, height, colors.primary, colors.baseContent);
+    // Name the threshold beside where it currently sits.
+    const gateNow = lastValue(gate.v);
+    if (gateNow !== null) {
+      const y = yFor(gateNow);
+      plot.drawRail([
+        { from: y, to: y, color: colors.label, label: 'Noise gate', short: 'Gate' },
+      ]);
+    }
+
+    this.drawHover(level.t, level.v, yFor);
   }
 
-  private drawHover(step: number, height: number, accent: string, lineColor: string): void {
-    const px = this.pointer.x;
-    if (px == null) {
-      this.tooltip.hide();
+  private drawHover(
+    times: readonly number[],
+    values: readonly (number | null)[],
+    yFor: (db: number) => number,
+  ): void {
+    const hovered = this.plot.hoverTime();
+    const index = hovered === null ? -1 : nearestIndex(times, hovered);
+    const db = values[index];
+    const t = times[index];
+    if (db == null || t === undefined) {
+      this.plot.hideHover();
       return;
     }
-    const index = Math.round(px / step);
-    if (index < 0 || index >= this.values.length) {
-      this.tooltip.hide();
-      return;
-    }
-    const db = this.values[index] ?? FLOOR_DB;
-
-    const { ctx, width } = this.canvas;
-    const x = index * step;
-    const y = this.yForDb(db);
-
-    ctx.save();
-    ctx.strokeStyle = lineColor;
-    ctx.globalAlpha = 0.3;
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, height);
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = accent;
-    ctx.beginPath();
-    ctx.arc(x, y, 3.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    this.tooltip.show(`${Math.round(db)} dBFS`, x, y - 14, { width, height });
+    this.plot.drawHover(
+      this.plot.xFor(t),
+      yFor(db),
+      `${Math.round(db)} dBFS · ${formatClock(t, true)}`,
+    );
   }
+}
+
+function lastValue(values: readonly (number | null)[]): number | null {
+  for (let i = values.length - 1; i >= 0; i--) {
+    const value = values[i];
+    if (value != null) return value;
+  }
+  return null;
 }

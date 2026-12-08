@@ -85,22 +85,37 @@
             </button>
 
             <div class="flex items-center gap-3">
-              <span id="rec-status-dot" class="hidden inline-grid">
+              <span id="rec-status-dot" class="hidden">
                 <span class="status status-error animate-pulse"></span>
               </span>
               <span id="rec-status" class="text-sm opacity-70">Ready to record</span>
             </div>
 
-            <!-- Live stats -->
-            <div class="stats stats-vertical sm:stats-horizontal bg-base-200 w-full">
+            <!-- Noise reduction (options + hint are filled in by ui/NoiseControl.ts) -->
+            <div class="flex w-full max-w-md flex-col items-center gap-1">
+              <label class="flex items-center gap-2 text-sm">
+                <span class="opacity-70">Noise reduction</span>
+                <select
+                  id="noise-level"
+                  class="select select-sm w-auto"
+                  aria-describedby="noise-hint"
+                ></select>
+              </label>
+              <!-- Two lines reserved so switching levels doesn't shift the page. -->
+              <p id="noise-hint" class="min-h-8 text-xs text-balance opacity-60"></p>
+            </div>
+
+            <!-- Live stats. Equal fixed columns: the boxes must not resize as
+                 the digits inside them change. -->
+            <div class="stats stats-vertical sm:stats-horizontal sm:grid-cols-3 bg-base-200 w-full">
               <div class="stat place-items-center">
                 <div class="stat-title">Time</div>
                 <div id="stat-time" class="stat-value text-2xl tabular-nums">00:00</div>
               </div>
               <div class="stat place-items-center">
                 <div class="stat-title">Pitch</div>
-                <div id="stat-pitch" class="stat-value text-2xl tabular-nums">—</div>
-                <div id="stat-note" class="stat-desc">no note</div>
+                <div id="stat-pitch" class="stat-value text-2xl tabular-nums transition-opacity">—</div>
+                <div id="stat-note" class="stat-desc">Hz</div>
               </div>
               <div class="stat place-items-center">
                 <div class="stat-title">Volume</div>
@@ -114,9 +129,14 @@
         <!-- Pitch graph -->
         <div class="card bg-base-100 shadow-sm">
           <div class="card-body gap-2">
-            <h2 class="card-title text-base">Pitch <span class="text-xs font-normal opacity-60">(Hz, log scale)</span></h2>
-            <div class="relative h-44 sm:h-56 w-full rounded-box bg-base-200 overflow-hidden">
-              <canvas id="pitch-canvas" class="graph-canvas"></canvas>
+            <h2 class="card-title text-base">Pitch <span class="text-xs font-normal opacity-60">(Hz)</span></h2>
+            <div class="relative h-56 sm:h-64 w-full rounded-box bg-base-200 overflow-hidden">
+              <canvas
+                id="pitch-canvas"
+                class="graph-canvas"
+                role="img"
+                aria-label="Pitch over time in hertz, against the typical masculine, androgynous and feminine pitch ranges"
+              ></canvas>
             </div>
           </div>
         </div>
@@ -134,8 +154,13 @@
                 aria-label="Current volume level"
               >0%</div>
             </div>
-            <div class="relative h-28 sm:h-36 w-full rounded-box bg-base-200 overflow-hidden">
-              <canvas id="volume-canvas" class="graph-canvas"></canvas>
+            <div class="relative h-36 sm:h-40 w-full rounded-box bg-base-200 overflow-hidden">
+              <canvas
+                id="volume-canvas"
+                class="graph-canvas"
+                role="img"
+                aria-label="Volume over time in decibels relative to full scale"
+              ></canvas>
             </div>
           </div>
         </div>
@@ -145,18 +170,28 @@
           <div class="card-body gap-3">
             <h2 class="card-title text-base">Voice character</h2>
 
-            <div class="w-full">
-              <div class="flex justify-between text-xs opacity-70 mb-1">
-                <span>Masculine</span><span>Androgynous</span><span>Feminine</span>
+            <!-- How the voice sounded moment to moment (drawn by VoiceTimeline.ts) -->
+            <div id="voice-timeline">
+              <div class="relative h-48 sm:h-56 w-full rounded-box bg-base-200 overflow-hidden">
+                <canvas
+                  id="voice-timeline-canvas"
+                  class="graph-canvas"
+                  role="img"
+                  aria-label="Voice character over the length of the recording, from masculine through androgynous to feminine"
+                ></canvas>
               </div>
-              <!-- gradient spectrum track with a marker positioned in JS -->
-              <div class="relative h-4 w-full rounded-full bg-gradient-to-r from-info via-secondary to-accent">
-                <div
-                  id="gender-marker"
-                  class="absolute top-1/2 h-6 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-base-content shadow"
-                  style="left:50%;"
-                ></div>
-              </div>
+              <p class="mt-1 text-xs opacity-60">
+                Above the middle line sounds more feminine, below it more masculine. Each
+                point covers about a second of speech; gaps are pauses. The dashed line is
+                the result for the whole recording.
+              </p>
+            </div>
+
+            <!-- How the voiced time divides between the zones (filled by GenderGauge.ts) -->
+            <div id="voice-share" class="hidden">
+              <div class="mb-1 text-xs opacity-70">Share of voiced time</div>
+              <div id="voice-share-bar" class="flex h-7 w-full gap-0.5" role="img"></div>
+              <div id="voice-share-legend" class="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs"></div>
             </div>
 
             <div class="stats stats-vertical sm:stats-horizontal bg-base-200 w-full">

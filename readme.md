@@ -12,15 +12,21 @@ hosted for free on **GitHub Pages**.
 ## Features
 
 - 🎙️ **In-browser recording** via `getUserMedia` + `MediaRecorder`.
-- 📈 **Live pitch graph** (fundamental frequency) updating in real time while recording.
+- 📈 **Live pitch graph** (fundamental frequency) on a plain Hz axis, drawn over the
+  typical masculine / androgynous / feminine pitch ranges.
 - 🔊 **Live volume meter + graph** (RMS / dBFS) with clipping warning.
-- 🚻 **Voice gender analysis** after recording — a continuous Male ↔ Androgynous ↔
-  Female spectrum from pitch (and optionally formant) statistics.
+- 🚻 **Voice character analysis** after recording — a timeline showing which parts of
+  the take sound more masculine or more feminine, how the voiced time divides
+  between the three zones, and an overall result from pitch (and optionally
+  formant) statistics.
+- 🔇 **Noise reduction** in four levels (Off / Low / Medium / High): a rumble filter,
+  an adaptive noise gate, and the browser's own microphone noise suppression.
 - 💾 **Local storage** of recordings in IndexedDB (survive page reloads).
 - ⬇️ **MP3 download** — recordings exported client-side with lamejs.
 - 🕒 Recordings named in **`dd.mm.yyyy-hh:mm:ss`** format.
 - 📱 **Responsive** for mobile and desktop.
 - 🌐 **Fully static** — deployable to GitHub Pages, no server.
+- 🐳 **Docker image** — the built site behind nginx, plus a containerized dev server.
 - 📲 **Installable PWA** — works fully offline (service worker precaches the app)
   and can be installed to the home screen / desktop.
 
@@ -45,6 +51,31 @@ npm run preview   # serve the built dist/ to verify before deploy
 
 Microphone access requires a **secure context** (HTTPS or `localhost`). GitHub
 Pages serves over HTTPS, so production works out of the box.
+
+## Docker
+
+No Node needed on the host — the image builds the app and serves it with nginx.
+
+```bash
+docker compose up --build      # production build -> http://localhost:8080
+PORT=3000 docker compose up    # same, on another host port
+```
+
+To work on the code with hot reload, run the Vite dev server in a container
+instead (your working tree is mounted into it):
+
+```bash
+docker compose --profile dev up dev                 # -> http://localhost:5173
+docker compose --profile dev up --build -V dev      # after changing dependencies
+```
+
+Without Compose: `docker build -t pitch-tracker .` then
+`docker run --rm -p 8080:8080 pitch-tracker`.
+
+The container speaks plain HTTP. That is fine on `localhost`, but browsers only
+allow the microphone on a secure origin — to use the app from another device,
+put the container behind a reverse proxy that terminates HTTPS (Caddy, Traefik,
+nginx, …). The nginx config lives in [`docker/nginx.conf`](docker/nginx.conf).
 
 ## Project structure
 
@@ -79,6 +110,52 @@ All notable changes are documented here. Format based on
 [Keep a Changelog](https://keepachangelog.com/); dates are `YYYY-MM-DD`.
 
 ### [Unreleased]
+
+#### Added
+- **2026-12-08** — Docker. A multi-stage `Dockerfile` builds the app with Node and
+  ships it on unprivileged nginx (port 8080, hashed assets cached long-term, the
+  page and service worker always revalidated). `compose.yaml` runs it with
+  `docker compose up --build`, and a `dev` profile runs the Vite dev server with
+  hot reload in a container, so Node is not needed on the host.
+- **2026-12-08** — Voice character over time. The result card's slider is replaced
+  by a timeline (`VoiceTimeline`): the same pitch + formant model is run over a
+  sliding ~1 s window (`voiceTimeline.ts`), so the graph shows which parts of the
+  take sound more masculine (below the midline) or more feminine (above it),
+  with the whole-recording result as a dashed reference line. A segmented bar
+  underneath shows the share of voiced time spent in each zone.
+  `FormantAnalyzer` now returns its per-frame track for this.
+- **2026-12-08** — Noise reduction, selectable as Off / Low / Medium / High and
+  remembered between visits. *Low* adds a 70 Hz high-pass on the analysis path
+  and an adaptive noise gate (`NoiseGate`) that learns the room's background
+  level and skips pitch-tracking for frames that don't rise above it — the saved
+  audio is untouched. *Medium* also enables the browser's microphone noise
+  suppression (which does clean the recording). *High* widens the gate's margin
+  for noisy rooms. The gate's threshold is drawn on the volume graph, the level
+  is stored with each recording so previews re-run the same pipeline, and the
+  gate never closes on the loudest material it has heard, so a held note is not
+  mistaken for a hum.
+
+#### Changed
+- **2026-12-08** — Pitch graph redesign. Linear Hz axis with round gridlines
+  (50, 100, 150 … 350) instead of the log scale's octave values (65, 131, 262 …);
+  the axis stretches in round steps when the voice goes above 350 Hz. The typical
+  masculine / androgynous / feminine pitch ranges are shaded behind the line and
+  named beside the plot. Both live graphs are now time-based: a clock axis along
+  the bottom, a 10 s scrolling window while recording, and the whole take fitted
+  to the width once it stops — all three graphs share one frame (`TimePlot`), so
+  their time axes line up down the page.
+- **2026-12-08** — Calmer Pitch readout. The number now shows the median of the
+  last ~0.7 s of voiced frames, refreshed about three times a second (was the
+  instantaneous value at 10 Hz), holds — dimmed — through short pauses instead
+  of blanking, and shows the take's median once recording stops. The three stat
+  boxes have fixed, equal widths so they no longer shift as digits change.
+- **2026-12-08** — Voice-character colors are now blue ↔ gray ↔ pink everywhere
+  (timeline, pitch-range bands, pitch histogram, formant bars). The previous blue
+  and teal for the two ends were too alike to tell apart reliably.
+
+#### Fixed
+- **2026-12-08** — The pulsing "recording" dot next to the status line was visible
+  while idle (its `hidden` class was overridden by a second display utility).
 
 #### Added
 - **2026-06-07** — Progressive Web App. Added `vite-plugin-pwa` (Workbox

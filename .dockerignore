@@ -1,0 +1,16 @@
+# Rebuilt inside the image
+node_modules
+dist
+.vite
+
+# Not needed to build
+.git
+.github
+.claude
+Dockerfile
+compose.yaml
+.dockerignore
+readme.md
+LICENSE
+*.local
+.DS_Store

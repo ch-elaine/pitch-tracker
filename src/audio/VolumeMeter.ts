@@ -4,6 +4,9 @@
 export interface VolumeReading {
   /** Smoothed loudness in dBFS (<= 0; -Infinity-ish for silence). */
   db: number;
+  /** This frame's own loudness in dBFS, before smoothing (what the noise gate
+   *  compares against the background level). */
+  instantDb: number;
   /** Convenience 0..100 mapping for meters/graphs. */
   percent: number;
   /** True if the frame peaked near full scale (recording is distorted). */
@@ -37,7 +40,12 @@ export class VolumeMeter {
     this.smoothed =
       this.smoothed === -Infinity ? db : this.smoothed * (1 - this.attack) + db * this.attack;
 
-    return { db: this.smoothed, percent: dbToPercent(this.smoothed), clipping: peak >= 0.99 };
+    return {
+      db: this.smoothed,
+      instantDb: db,
+      percent: dbToPercent(this.smoothed),
+      clipping: peak >= 0.99,
+    };
   }
 
   reset(): void {

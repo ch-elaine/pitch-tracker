@@ -28,8 +28,15 @@ const stream = await navigator.mediaDevices.getUserMedia({
 });
 ```
 
-Disable `echoCancellation`/`noiseSuppression`/`autoGainControl` — they are tuned
-for speech intelligibility and actively corrupt pitch and volume measurement.
+Keep `echoCancellation` and `autoGainControl` off always — they are tuned for
+speech intelligibility and actively corrupt pitch and volume measurement.
+`noiseSuppression` is the exception: it follows the user's **noise-reduction
+level** (`src/audio/noiseReduction.ts`; on for Medium/High), because it is the
+only one of the three that also cleans the saved recording. The same profile
+adds a high-pass "rumble filter" between the source and the `AnalyserNode`
+(analysis path only — the `MediaRecorder` still gets the unfiltered stream) and
+an adaptive `NoiseGate` in the analysis loop. Any change to that pipeline must
+be mirrored in `OfflineAnalyzer`, which re-runs it for previews.
 
 Handle rejections explicitly: `NotAllowedError` (permission denied),
 `NotFoundError` (no mic), `NotReadableError` (device busy). Surface each as a

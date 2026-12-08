@@ -25,3 +25,15 @@ export function formatElapsed(ms: number): string {
   const h = Math.floor(totalSec / 3600);
   return h > 0 ? `${h}:${pad2(m)}:${pad2(s)}` : `${pad2(m)}:${pad2(s)}`;
 }
+
+/** Position within a recording as `m:ss` (graph axes), or `m:ss.d` with
+ *  `tenths` for hover readouts where a second is too coarse. */
+export function formatClock(seconds: number, tenths = false): string {
+  const safe = Math.max(0, seconds);
+  if (!tenths) {
+    const whole = Math.round(safe);
+    return `${Math.floor(whole / 60)}:${pad2(whole % 60)}`;
+  }
+  const deci = Math.round(safe * 10);
+  return `${Math.floor(deci / 600)}:${pad2(Math.floor(deci / 10) % 60)}.${deci % 10}`;
+}

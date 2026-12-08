@@ -1,6 +1,8 @@
 /** Shared interfaces. Keeping contracts narrow lets the controller depend on
  *  abstractions rather than concrete classes (Dependency Inversion). */
 
+import type { NoiseReductionLevel } from '../audio/noiseReduction';
+
 /** Continuous voice-character estimate from the recording's acoustic statistics. */
 export interface GenderResult {
   /** -1 = masculine-typical … 0 = androgynous … +1 = feminine-typical. */
@@ -27,6 +29,19 @@ export interface GenderBreakdown {
   f0Score: number;
   /** -1..+1 sub-score from formants, when available. */
   formantScore?: number;
+  /** The same score computed over a sliding window, so the UI can show which
+   *  parts of the recording sound more masculine or more feminine. */
+  timeline: VoiceTimelinePoint[];
+}
+
+/** One step of the voice-character timeline (see audio/voiceTimeline.ts). */
+export interface VoiceTimelinePoint {
+  /** Window centre, in seconds from the start of the recording. */
+  t: number;
+  /** -1..+1 like GenderResult.score; null where there was too little voice. */
+  score: number | null;
+  /** Median F0 (Hz) of the window; null where there was too little voice. */
+  f0: number | null;
 }
 
 /** A recording persisted in the browser. */
@@ -39,6 +54,9 @@ export interface StoredRecording {
   mimeType: string;
   durationMs: number;
   gender?: GenderResult;
+  /** Noise-reduction level the take was analyzed with, so a preview re-runs the
+   *  same pipeline. Absent on recordings made before the setting existed. */
+  noiseReduction?: NoiseReductionLevel;
 }
 
 /** Persistence contract for recordings (implemented over IndexedDB). */
