@@ -1,5 +1,7 @@
 /** Owns microphone access, the Web Audio analysis graph, and the MediaRecorder.
  *  Produces per-frame time-domain data for analysis and the final recorded blob.
+ *  The recorder is optional: live tracking opens the same graph without it, so
+ *  nothing is captured to a file.
  *  No DOM, no DSP — just capture plumbing and lifecycle (see audio-capture skill). */
 
 import fixWebmDuration from 'fix-webm-duration';
@@ -60,8 +62,12 @@ export class AudioCapture {
     return this.suppressionDeclined;
   }
 
-  /** @param noise what to filter (see noiseReduction.ts); defaults to nothing. */
-  async start(noise: NoiseProfile = NOISE_PROFILES.off): Promise<void> {
+  /**
+   * @param noise  what to filter (see noiseReduction.ts); defaults to nothing.
+   * @param record false to analyze only — no MediaRecorder, so stop() is not
+   *               available and the session ends with dispose().
+   */
+  async start(noise: NoiseProfile = NOISE_PROFILES.off, record = true): Promise<void> {
     if (!window.isSecureContext) {
       throw new CaptureError('Microphone requires HTTPS or localhost.', 'insecure');
     }
@@ -105,21 +111,23 @@ export class AudioCapture {
     }
     // Intentionally NOT connected to ctx.destination — avoids echoing mic to speakers.
 
-    this.requestedMime = pickMimeType();
-    this.recorder = new MediaRecorder(
-      this.stream,
-      this.requestedMime ? { mimeType: this.requestedMime } : undefined,
-    );
-    this.chunks = [];
-    this.recorder.ondataavailable = (e) => {
-      if (e.data.size > 0) this.chunks.push(e.data);
-    };
-    // No timeslice: a single, fully-finalized file is emitted on stop(). Passing a
-    // timeslice makes iOS/WebKit produce a *fragmented* mp4 whose concatenated chunks
-    // have no top-level moov atom — unplayable once stored and re-loaded (both the
-    // <audio> element and decodeAudioData error out). Nothing consumes intermediate
-    // chunks here; live analysis reads the AnalyserNode, not the recorder.
-    this.recorder.start();
+    if (record) {
+      this.requestedMime = pickMimeType();
+      this.recorder = new MediaRecorder(
+        this.stream,
+        this.requestedMime ? { mimeType: this.requestedMime } : undefined,
+      );
+      this.chunks = [];
+      this.recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) this.chunks.push(e.data);
+      };
+      // No timeslice: a single, fully-finalized file is emitted on stop(). Passing a
+      // timeslice makes iOS/WebKit produce a *fragmented* mp4 whose concatenated chunks
+      // have no top-level moov atom — unplayable once stored and re-loaded (both the
+      // <audio> element and decodeAudioData error out). Nothing consumes intermediate
+      // chunks here; live analysis reads the AnalyserNode, not the recorder.
+      this.recorder.start();
+    }
     this.startedAt = performance.now();
   }
 

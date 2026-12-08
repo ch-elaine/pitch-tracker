@@ -2,6 +2,10 @@
  *  per-frame analysis loop (noise gate → pitch + volume + gender accumulation),
  *  and on stop scores the voice, persists the recording, and refreshes the UI.
  *
+ *  Live tracking runs the very same loop with the microphone open but no
+ *  recorder: nothing is captured or stored, and stopping it only summarizes
+ *  what was heard.
+ *
  *  Depends only on abstractions/views passed in — no DSP math or DOM lives here
  *  (Dependency Inversion / Single Responsibility, see project-architecture). */
 
@@ -69,17 +73,25 @@ export class RecorderController {
   /** Wire the UI and load any previously stored recordings. */
   async init(): Promise<void> {
     this.d.view.bindToggle(() => void this.toggle());
+    this.d.view.bindLiveToggle(() => void this.toggleLive());
     this.d.list.render(await safe(() => this.d.store.list(), []));
   }
 
   private async toggle(): Promise<void> {
     const phase = this.d.state.current;
     if (phase === 'recording') await this.stop();
-    else if (phase === 'idle' || phase === 'done') await this.start();
-    // ignore presses during requesting/analyzing
+    else if (phase === 'idle' || phase === 'done') await this.start('recording');
+    // ignore presses during requesting/analyzing/monitoring
   }
 
-  private async start(): Promise<void> {
+  private async toggleLive(): Promise<void> {
+    const phase = this.d.state.current;
+    if (phase === 'monitoring') this.stopLive();
+    else if (phase === 'idle' || phase === 'done') await this.start('monitoring');
+  }
+
+  /** Open the microphone and run the analysis loop, with or without a recorder. */
+  private async start(mode: 'recording' | 'monitoring'): Promise<void> {
     this.d.state.set('requesting');
     this.resetForNewTake();
 
@@ -89,7 +101,7 @@ export class RecorderController {
     this.d.noise.setEnabled(false);
 
     try {
-      await this.d.capture.start(profile);
+      await this.d.capture.start(profile, mode === 'recording');
     } catch (err) {
       this.handleStartError(err);
       return;
@@ -103,8 +115,8 @@ export class RecorderController {
     }
 
     this.startedAt = new Date();
-    this.d.state.set('recording');
-    this.d.view.setState('recording');
+    this.d.state.set(mode);
+    this.d.view.setState(mode === 'recording' ? 'recording' : 'live');
     this.loop();
   }
 
@@ -204,6 +216,24 @@ export class RecorderController {
     this.d.state.set('done');
   }
 
+  /** End a live-tracking session. There is no audio to finalize or save — just
+   *  release the mic and summarize the session from the pitch that was tracked. */
+  private stopLive(): void {
+    cancelAnimationFrame(this.rafId);
+    this.rafId = 0;
+    const durationS = this.d.capture.elapsedMs() / 1000;
+    this.d.view.setState('idle');
+
+    this.d.pitchGraph.showAll(durationS);
+    this.d.volumeGraph.showAll(durationS);
+    // Pitch-only: formants are estimated from a decoded recording, which a live
+    // session deliberately doesn't have.
+    this.showGender(this.d.gender.analyze(null, durationS), durationS, 'live');
+
+    this.cleanupAfterStop();
+    this.d.state.set('done');
+  }
+
   /** Encode a stored recording to MP3 and trigger download. */
   async download(id: string): Promise<void> {
     const rec = await this.d.store.get(id);
@@ -249,9 +279,13 @@ export class RecorderController {
   }
 
   /** Fill (or blank) the voice-character card and the pitch readout from a result. */
-  private showGender(gender: GenderResult | null, durationS: number): void {
+  private showGender(
+    gender: GenderResult | null,
+    durationS: number,
+    source: 'recording' | 'live' = 'recording',
+  ): void {
     if (gender) {
-      this.d.gauge.show(gender, durationS);
+      this.d.gauge.show(gender, durationS, source);
       this.d.details.show(gender);
       this.d.view.updatePitch(gender.medianF0, hzToNoteName(gender.medianF0), 'median');
     } else {

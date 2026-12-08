@@ -1,7 +1,8 @@
 /** Single source of truth for the recording lifecycle. Views/controller react
  *  to transitions instead of tracking their own booleans. */
 
-export type AppPhase = 'idle' | 'requesting' | 'recording' | 'analyzing' | 'done';
+/** `monitoring` is live tracking: the mic is open and analyzed, nothing is recorded. */
+export type AppPhase = 'idle' | 'requesting' | 'recording' | 'monitoring' | 'analyzing' | 'done';
 
 type Listener = (phase: AppPhase) => void;
 

@@ -34,14 +34,20 @@ export class GenderGauge {
     this.timeline = new VoiceTimeline(byId<HTMLCanvasElement>('voice-timeline-canvas'), palette);
   }
 
-  /** @param durationS clip length, so the timeline's axis matches the graphs above. */
-  show(result: GenderResult, durationS: number): void {
+  /**
+   * @param durationS clip length, so the timeline's axis matches the graphs above.
+   * @param source    where the result came from — a live session has no audio
+   *                  file to measure formants on, which the card should say.
+   */
+  show(result: GenderResult, durationS: number, source: 'recording' | 'live' = 'recording'): void {
     this.label.textContent = result.label;
     this.f0.textContent = String(result.medianF0);
     this.confidence.textContent = `${Math.round(result.confidence * 100)}%`;
     this.formants.textContent = result.formants
       ? `Formants F1/F2: ${result.formants.f1} / ${result.formants.f2} Hz · pitch + formant analysis`
-      : 'Pitch-only analysis (formants unavailable for this clip)';
+      : source === 'live'
+        ? 'Pitch-only analysis — formants are measured from a saved recording, not live'
+        : 'Pitch-only analysis (formants unavailable for this clip)';
 
     const points = result.breakdown?.timeline ?? [];
     setVisible(this.timelineBlock, true);

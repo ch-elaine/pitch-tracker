@@ -1,17 +1,21 @@
-/** View for the recorder panel: the record button, status line, timer, and live
- *  stat readouts. Pure view — it renders state and emits a toggle event; it holds
- *  no audio logic (that belongs to the controller, wired in main.ts later). */
+/** View for the recorder panel: the record and live buttons, status line, timer,
+ *  and live stat readouts. Pure view — it renders state and emits toggle events;
+ *  it holds no audio logic (that belongs to the controller, wired in main.ts). */
 
 import { byId, setVisible } from '../lib/dom';
 import { formatElapsed } from '../lib/time';
 
-export type RecorderState = 'idle' | 'recording';
+/** `live` = the mic is open and tracked, but nothing is being recorded. */
+export type RecorderState = 'idle' | 'recording' | 'live';
 
 export class RecorderView {
   private readonly btn = byId<HTMLButtonElement>('record-btn');
   private readonly label = byId('record-label');
+  private readonly liveBtn = byId<HTMLButtonElement>('live-btn');
+  private readonly liveLabel = byId('live-label');
   private readonly status = byId('rec-status');
   private readonly statusDot = byId('rec-status-dot');
+  private readonly statusMark = byId('rec-status-mark');
   private readonly statTime = byId('stat-time');
   private readonly statPitch = byId('stat-pitch');
   private readonly statNote = byId('stat-note');
@@ -23,16 +27,45 @@ export class RecorderView {
     this.btn.addEventListener('click', handler);
   }
 
+  /** Register the handler fired when the live-tracking button is pressed. */
+  bindLiveToggle(handler: () => void): void {
+    this.liveBtn.addEventListener('click', handler);
+  }
+
   setState(state: RecorderState): void {
     const recording = state === 'recording';
+    const live = state === 'live';
+
     this.btn.classList.toggle('btn-primary', !recording);
     this.btn.classList.toggle('btn-error', recording);
     this.btn.classList.toggle('animate-pulse', recording);
     this.btn.setAttribute('aria-pressed', String(recording));
     this.btn.setAttribute('aria-label', recording ? 'Stop recording' : 'Start recording');
     this.label.textContent = recording ? 'Stop' : 'Record';
-    this.status.textContent = recording ? 'Recording…' : 'Ready to record';
-    setVisible(this.statusDot, recording);
+    // One mode at a time: each button is unavailable while the other is running.
+    this.btn.disabled = live;
+
+    this.liveBtn.classList.toggle('btn-outline', !live);
+    this.liveBtn.classList.toggle('btn-primary', !live);
+    this.liveBtn.classList.toggle('btn-accent', live);
+    this.liveBtn.setAttribute('aria-pressed', String(live));
+    this.liveBtn.setAttribute(
+      'aria-label',
+      live ? 'Stop live tracking' : 'Start live tracking (nothing is recorded)',
+    );
+    this.liveLabel.textContent = live ? 'Stop' : 'Live';
+    this.liveBtn.disabled = recording;
+
+    this.status.textContent = recording
+      ? 'Recording…'
+      : live
+        ? 'Live — nothing is being recorded'
+        : 'Ready to record';
+    // Red and pulsing means "being recorded"; live tracking gets a calm marker.
+    this.statusMark.classList.toggle('status-error', !live);
+    this.statusMark.classList.toggle('animate-pulse', !live);
+    this.statusMark.classList.toggle('status-accent', live);
+    setVisible(this.statusDot, recording || live);
   }
 
   setStatus(text: string): void {

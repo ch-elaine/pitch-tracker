@@ -85,6 +85,13 @@ Safari historically lacks WebM; it records `audio/mp4`. Feature-detect with
 `isTypeSupported` and fall back. The recorded container is irrelevant to the user
 because MP3 export decodes + re-encodes (see [[audio-storage-mp3]]).
 
+## Live tracking (no recording)
+
+`AudioCapture.start(noise, false)` builds the same graph without a
+`MediaRecorder`. The controller runs the identical analysis loop in the
+`monitoring` phase and ends the session with `dispose()` — there is no blob, so
+nothing is stored and the voice-character result is pitch-only.
+
 ## The live analysis loop
 
 Drive pitch + volume from a single `requestAnimationFrame` loop while recording —

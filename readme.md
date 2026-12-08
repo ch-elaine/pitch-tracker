@@ -12,6 +12,8 @@ hosted for free on **GitHub Pages**.
 ## Features
 
 - 🎙️ **In-browser recording** via `getUserMedia` + `MediaRecorder`.
+- 🎚️ **Live tracking** — open the mic and watch pitch and volume without recording
+  or saving anything.
 - 📈 **Live pitch graph** (fundamental frequency) on a plain Hz axis, drawn over the
   typical masculine / androgynous / feminine pitch ranges.
 - 🔊 **Live volume meter + graph** (RMS / dBFS) with clipping warning.
@@ -112,6 +114,13 @@ All notable changes are documented here. Format based on
 ### [Unreleased]
 
 #### Added
+- **2026-12-08** — Live tracking. A **Live** button beside Record opens the
+  microphone and runs the same analysis loop — graphs, readouts, noise
+  reduction — with no `MediaRecorder`, so nothing is captured or stored
+  (`AudioCapture.start(noise, record = false)`, new `monitoring` app phase).
+  Stopping releases the mic, fits the session to the graphs, and shows the
+  voice-character card from pitch alone (formants need a decoded recording).
+  Record and Live are mutually exclusive while either is running.
 - **2026-12-08** — Docker. A multi-stage `Dockerfile` builds the app with Node and
   ships it on unprivileged nginx (port 8080, hashed assets cached long-term, the
   page and service worker always revalidated). `compose.yaml` runs it with
