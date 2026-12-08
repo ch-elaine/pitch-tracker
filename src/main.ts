@@ -21,6 +21,7 @@ import { GenderAnalyzer } from './audio/GenderAnalyzer';
 import { FormantAnalyzer } from './audio/FormantAnalyzer';
 import { OfflineAnalyzer } from './audio/OfflineAnalyzer';
 import { encodeToMp3 } from './audio/Mp3Encoder';
+import { probeDurationS, readRecordedAt } from './audio/audioMetadata';
 import { IndexedDbRecordingStore } from './storage/RecordingStore';
 
 import { RecorderView } from './ui/RecorderView';
@@ -48,6 +49,7 @@ function bootstrap(): void {
     onPreview: (id) => controller.preview(id),
     onDownload: (id) => controller.download(id),
     onDelete: (id) => controller.remove(id),
+    onUpload: (file) => controller.upload(file),
   });
 
   const controller: RecorderController = new RecorderController({
@@ -61,6 +63,8 @@ function bootstrap(): void {
     offline: new OfflineAnalyzer(formant),
     store: new IndexedDbRecordingStore(),
     encodeMp3: encodeToMp3,
+    readRecordedAt,
+    probeDuration: probeDurationS,
     state: new AppState(),
     view,
     noise: new NoiseControl(),

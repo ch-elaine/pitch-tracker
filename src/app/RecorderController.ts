@@ -20,7 +20,7 @@ import type { VolumeMeter } from '../audio/VolumeMeter';
 import { dbToPercent } from '../audio/VolumeMeter';
 import type { GenderAnalyzer } from '../audio/GenderAnalyzer';
 import type { FormantAnalyzer } from '../audio/FormantAnalyzer';
-import type { OfflineAnalyzer } from '../audio/OfflineAnalyzer';
+import type { OfflineAnalyzer, PreviewData } from '../audio/OfflineAnalyzer';
 import type { GenderResult, Mp3Encode, RecordingStore, StoredRecording } from '../lib/types';
 import type { AppState } from './AppState';
 import type { RecorderView } from '../ui/RecorderView';
@@ -30,7 +30,7 @@ import type { GenderGauge } from '../ui/graphs/GenderGauge';
 import type { GenderDetails } from '../ui/graphs/GenderDetails';
 import type { RecordingsList } from '../ui/RecordingsList';
 import { hzToNoteName } from '../lib/notes';
-import { formatRecordingName, toSafeFilename } from '../lib/time';
+import { formatElapsed, formatRecordingName, stripExtension, toSafeFilename } from '../lib/time';
 import { downloadBlob } from '../lib/download';
 
 export interface RecorderDeps {
@@ -44,6 +44,10 @@ export interface RecorderDeps {
   offline: OfflineAnalyzer;
   store: RecordingStore;
   encodeMp3: Mp3Encode;
+  /** When a file's own metadata says its audio was recorded, if it does. */
+  readRecordedAt: (file: Blob) => Promise<Date | null>;
+  /** A file's playing time (s) from its header, without decoding it. */
+  probeDuration: (file: Blob) => Promise<number | null>;
   state: AppState;
   view: RecorderView;
   /** The user's noise-reduction choice (read when a take starts). */
@@ -59,6 +63,11 @@ export interface RecorderDeps {
 /** How often the numeric readouts refresh (ms). The graphs render every frame;
  *  text that changes more than about three times a second can't be read. */
 const STAT_UPDATE_MS = 300;
+
+/** Longest file accepted for upload (s). Analysis decodes the whole clip to raw
+ *  samples in memory — hundreds of megabytes at this length — so a long file
+ *  would take the tab down rather than fail politely. */
+const MAX_UPLOAD_S = 10 * 60;
 
 export class RecorderController {
   private rafId = 0;
@@ -191,6 +200,7 @@ export class RecorderController {
       id: crypto.randomUUID(),
       name: formatRecordingName(this.startedAt),
       createdAt: this.startedAt.getTime(),
+      source: 'recorded',
       blob: result.blob,
       mimeType: result.mimeType,
       durationMs: result.durationMs,
@@ -238,9 +248,18 @@ export class RecorderController {
   async download(id: string): Promise<void> {
     const rec = await this.d.store.get(id);
     if (!rec) return;
+    // The time goes into the file's metadata as well as its name, so it is still
+    // known if the file is renamed and uploaded back. For an upload that is the
+    // time its own metadata gave, if any — when it was *added* here is not when
+    // it was recorded.
+    const uploaded = rec.source === 'uploaded';
+    const recordedAt = uploaded ? rec.recordedAt : rec.createdAt;
     try {
-      const mp3 = await this.d.encodeMp3(rec.blob);
-      downloadBlob(mp3, toSafeFilename(rec.name, 'mp3'));
+      const mp3 = await this.d.encodeMp3(rec.blob, {
+        title: uploaded ? stripExtension(rec.name) : rec.name,
+        ...(recordedAt !== undefined ? { recordedAt: new Date(recordedAt) } : {}),
+      });
+      downloadBlob(mp3, toSafeFilename(uploaded ? stripExtension(rec.name) : rec.name, 'mp3'));
     } catch {
       this.d.notify('Could not encode this recording to MP3.', 'error');
     }
@@ -263,14 +282,84 @@ export class RecorderController {
       return;
     }
 
+    this.present(rec.name, rec.durationMs, data);
+    this.d.state.set('done');
+  }
+
+  /** Analyze an audio file from the user's device, keep it alongside the
+   *  recordings, and show its analysis — as if it had just been recorded. */
+  async upload(file: File): Promise<void> {
+    const before = this.d.state.current;
+    if (before !== 'idle' && before !== 'done') {
+      this.d.notify('Stop the microphone before uploading a file.', 'warning');
+      return;
+    }
+
+    // Hold the 'analyzing' phase so Record/Live/Preview can't start underneath.
+    this.d.state.set('analyzing');
+    this.d.view.setStatus(`Analyzing ${file.name}…`);
+    let shown = false;
+    try {
+      const length = await safe(() => this.d.probeDuration(file), null);
+      if (length !== null && length > MAX_UPLOAD_S) {
+        this.d.notify(
+          `“${file.name}” is ${formatElapsed(length * 1000)} long. Files over ` +
+            `${MAX_UPLOAD_S / 60} minutes are too large to analyze in the browser.`,
+          'error',
+        );
+        return;
+      }
+
+      const level = this.d.noise.level;
+      const data = await safe(() => this.d.offline.analyze(file, NOISE_PROFILES[level]), null);
+      if (!data) {
+        this.d.notify(`Could not read any audio from “${file.name}”.`, 'error');
+        return;
+      }
+      const recordedAt = await safe(() => this.d.readRecordedAt(file), null);
+
+      const recording: StoredRecording = {
+        id: crypto.randomUUID(),
+        name: file.name,
+        createdAt: Date.now(),
+        source: 'uploaded',
+        blob: file,
+        mimeType: file.type,
+        durationMs: data.durationS * 1000,
+        ...(recordedAt ? { recordedAt: recordedAt.getTime() } : {}),
+        ...(data.gender ? { gender: stripBreakdown(data.gender) } : {}),
+        noiseReduction: level,
+      };
+      try {
+        await this.d.store.add(recording);
+        this.d.list.render(await this.d.store.list());
+      } catch (err) {
+        // The analysis is still worth showing even if the file can't be kept.
+        this.d.notify(
+          err instanceof DOMException && err.name === 'QuotaExceededError'
+            ? 'Storage is full — the file was analyzed but not saved.'
+            : 'The file was analyzed but could not be saved locally.',
+          'warning',
+        );
+      }
+
+      this.present(recording.name, recording.durationMs, data);
+      shown = true;
+    } finally {
+      if (!shown) this.d.view.setStatus('Ready to record');
+      this.d.state.set(shown ? 'done' : before);
+    }
+  }
+
+  /** Load a finished analysis into the whole page: graphs, card, and readouts. */
+  private present(name: string, durationMs: number, data: PreviewData): void {
     this.d.pitchGraph.loadSeries(data.times, data.pitch, data.durationS);
     this.d.volumeGraph.loadSeries(data.times, data.volume, data.gate, data.durationS);
     this.showGender(data.gender, data.durationS);
 
-    this.d.view.updateTime(rec.durationMs);
+    this.d.view.updateTime(durationMs);
     this.d.view.updateVolume(data.medianDb, dbToPercent(data.medianDb));
-    this.d.view.setStatus(`Previewing ${rec.name}`);
-    this.d.state.set('done');
+    this.d.view.setStatus(`Previewing ${name}`);
   }
 
   async remove(id: string): Promise<void> {

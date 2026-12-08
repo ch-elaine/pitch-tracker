@@ -262,21 +262,41 @@
       <section class="lg:col-span-1">
         <div class="card bg-base-100 shadow-sm lg:sticky lg:top-20">
           <div class="card-body gap-3">
-            <div class="flex items-center justify-between">
-              <h2 class="card-title text-base">Recordings</h2>
-              <span id="recordings-count" class="badge badge-ghost">0</span>
+            <div class="flex items-center justify-between gap-2">
+              <h2 class="card-title text-base">
+                Recordings
+                <span id="recordings-count" class="badge badge-ghost">0</span>
+              </h2>
+              <!-- Analyze an audio file from this device (handled by RecordingsList.ts) -->
+              <button
+                id="upload-btn"
+                type="button"
+                class="btn btn-sm btn-outline"
+                title="Analyze an audio file from your device — it stays in your browser"
+              >
+                <svg class="h-4 w-4 fill-current" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16h6v-6h4l-7-7-7 7h4v6Zm-4 2h14v2H5v-2Z"/></svg>
+                Upload
+              </button>
+              <input
+                id="upload-input"
+                type="file"
+                class="hidden"
+                accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.oga,.opus,.flac,.webm,.mp4"
+                aria-label="Audio file to analyze"
+              />
             </div>
 
             <!-- Empty state -->
             <div id="recordings-empty" class="py-10 text-center opacity-60 text-sm">
-              No recordings yet.<br />Hit record to capture your first take.
+              No recordings yet.<br />Hit record to capture your first take,<br />or upload an audio file.
             </div>
 
             <!-- List (populated in JS) -->
             <ul id="recordings-list" class="flex flex-col gap-2 hidden"></ul>
 
             <p class="text-xs opacity-50 mt-1">
-              Recordings are stored locally in your browser only — not uploaded anywhere.
+              Recordings and uploaded files are stored locally in your browser only —
+              nothing is sent anywhere.
             </p>
           </div>
         </div>

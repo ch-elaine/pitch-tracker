@@ -17,6 +17,13 @@ export function toSafeFilename(displayName: string, ext: string): string {
   return `${safe}.${ext.replace(/^\./, '')}`;
 }
 
+/** A file name without its extension (`memo.m4a` → `memo`), so exporting an
+ *  uploaded file doesn't produce `memo.m4a.mp3`. Only a short alphanumeric
+ *  suffix counts — the dots inside a `dd.mm.yyyy-…` name are left alone. */
+export function stripExtension(fileName: string): string {
+  return fileName.replace(/\.[a-z0-9]{1,5}$/i, '') || fileName;
+}
+
 /** Elapsed milliseconds formatted as `mm:ss` (or `h:mm:ss` past an hour). */
 export function formatElapsed(ms: number): string {
   const totalSec = Math.floor(ms / 1000);

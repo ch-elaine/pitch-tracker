@@ -23,9 +23,14 @@ hosted for free on **GitHub Pages**.
   formant) statistics.
 - 🔇 **Noise reduction** in four levels (Off / Low / Medium / High): a rumble filter,
   an adaptive noise gate, and the browser's own microphone noise suppression.
+- 📤 **Upload an audio file** (MP3, WAV, M4A, OGG, WebM, … up to 10 minutes) to get
+  the same analysis as a recorded take. The file never leaves the browser.
 - 💾 **Local storage** of recordings in IndexedDB (survive page reloads).
-- ⬇️ **MP3 download** — recordings exported client-side with lamejs.
-- 🕒 Recordings named in **`dd.mm.yyyy-hh:mm:ss`** format.
+- ⬇️ **MP3 download** — recordings exported client-side with lamejs, with the
+  recording time written into the file's metadata (ID3) as well as its name.
+- 🕒 Recordings named in **`dd.mm.yyyy-hh:mm:ss`** format; uploads keep their file
+  name. Every entry shows when it was created under its name — the recording
+  time (from an upload's metadata, where it has one) or else the upload time.
 - 📱 **Responsive** for mobile and desktop.
 - 🌐 **Fully static** — deployable to GitHub Pages, no server.
 - 🐳 **Docker image** — the built site behind nginx, plus a containerized dev server.
@@ -113,6 +118,23 @@ All notable changes are documented here. Format based on
 ### [Unreleased]
 
 #### Added
+- **2026-12-08** — Upload. An **Upload** button on the recordings card takes an
+  audio file from the device, runs it through the same offline pipeline as
+  Preview, stores it alongside the recordings (`source: 'uploaded'`), and loads
+  its analysis into the page. Uploads are listed under their file name. Every
+  entry in the list now shows its creation time beneath the name: "Recorded …"
+  for takes made here and for uploads whose metadata says when the audio was
+  recorded (`recordedAt`), "Uploaded …" for uploads that carry no such time.
+  Files the browser can't decode are refused with a message,
+  as are files over 10 minutes (the whole clip is decoded to raw samples in
+  memory, so the length is checked from the header first).
+- **2026-12-08** — Recording time in MP3 metadata. Exports now start with an
+  ID3v2.4 tag carrying the title and the recording time (`TDRC`, in UTC), so the
+  time survives the file being renamed. `audioMetadata.ts` writes the tag and
+  reads the time back on upload — from ID3 `TDRC`, or from an MP4/M4A
+  container's creation time (where phone voice-memo apps put it). An uploaded
+  file exports under its own name (`memo.m4a` → `memo.mp3`) and keeps the time
+  its metadata gave, if any.
 - **2026-12-08** — Live tracking. A **Live** button beside Record opens the
   microphone and runs the same analysis loop — graphs, readouts, noise
   reduction — with no `MediaRecorder`, so nothing is captured or stored

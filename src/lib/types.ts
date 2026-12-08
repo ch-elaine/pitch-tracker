@@ -47,9 +47,18 @@ export interface VoiceTimelinePoint {
 /** A recording persisted in the browser. */
 export interface StoredRecording {
   id: string;
-  /** Display name in `dd.mm.yyyy-hh:mm:ss` format (see lib/time.ts). */
+  /** Display name: `dd.mm.yyyy-hh:mm:ss` for takes recorded here (see
+   *  lib/time.ts), the file's own name for uploads. */
   name: string;
+  /** When the entry was added (epoch ms) — for a take recorded here, also when
+   *  it was made. Orders the list. */
   createdAt: number;
+  /** Where the audio came from. Absent on entries stored before uploads existed
+   *  (those were all recorded here). */
+  source?: 'recorded' | 'uploaded';
+  /** For uploads: when the audio was originally recorded (epoch ms), if the
+   *  file's metadata says. An upload's `createdAt` is only when it was added. */
+  recordedAt?: number;
   blob: Blob;
   mimeType: string;
   durationMs: number;
@@ -67,5 +76,12 @@ export interface RecordingStore {
   delete(id: string): Promise<void>;
 }
 
+export interface Mp3Options {
+  kbps?: number;
+  /** Written into the file's metadata (ID3), so they survive a rename. */
+  title?: string;
+  recordedAt?: Date;
+}
+
 /** Encodes a recorded audio blob to an MP3 blob (client-side). */
-export type Mp3Encode = (blob: Blob, kbps?: number) => Promise<Blob>;
+export type Mp3Encode = (blob: Blob, options?: Mp3Options) => Promise<Blob>;

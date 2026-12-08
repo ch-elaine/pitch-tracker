@@ -1,9 +1,10 @@
 /** Renders the stored recordings as DaisyUI cards with inline playback, MP3
- *  download, and delete. View-only: it calls injected handlers and reflects
- *  loading state; it owns no storage or encoding logic. */
+ *  download, and delete, plus the button for uploading an audio file. View-only:
+ *  it calls injected handlers and reflects loading state; it owns no storage,
+ *  decoding, or encoding logic. */
 
 import { byId, setVisible } from '../lib/dom';
-import { formatElapsed } from '../lib/time';
+import { formatElapsed, formatRecordingName } from '../lib/time';
 import type { StoredRecording } from '../lib/types';
 
 export interface RecordingHandlers {
@@ -12,15 +13,39 @@ export interface RecordingHandlers {
   /** Encode + download as MP3; the view shows a spinner until it resolves. */
   onDownload(id: string): Promise<void>;
   onDelete(id: string): Promise<void>;
+  /** Analyze a file the user picked and add it to the list; spinner until done. */
+  onUpload(file: File): Promise<void>;
+}
+
+/** The time shown under a recording's name, labelled by what it actually is.
+ *  A take made here was recorded when it was created. An upload was recorded
+ *  when its file's metadata says — and if the file doesn't say, the only time
+ *  known is when it was uploaded, so that is shown and named as such rather than
+ *  passed off as a recording time. */
+function creationTime(rec: StoredRecording): { label: string; at: Date } {
+  if (rec.source === 'uploaded' && rec.recordedAt === undefined) {
+    return { label: 'Uploaded', at: new Date(rec.createdAt) };
+  }
+  return { label: 'Recorded', at: new Date(rec.recordedAt ?? rec.createdAt) };
 }
 
 export class RecordingsList {
   private readonly listEl = byId<HTMLUListElement>('recordings-list');
   private readonly emptyEl = byId('recordings-empty');
   private readonly countEl = byId('recordings-count');
+  private readonly uploadBtn = byId<HTMLButtonElement>('upload-btn');
+  private readonly uploadInput = byId<HTMLInputElement>('upload-input');
   private objectUrls: string[] = [];
 
-  constructor(private readonly handlers: RecordingHandlers) {}
+  constructor(private readonly handlers: RecordingHandlers) {
+    this.uploadBtn.addEventListener('click', () => this.uploadInput.click());
+    this.uploadInput.addEventListener('change', () => {
+      const file = this.uploadInput.files?.[0];
+      // Clear the choice so picking the same file again still fires `change`.
+      this.uploadInput.value = '';
+      if (file) void this.withLoading(this.uploadBtn, () => this.handlers.onUpload(file));
+    });
+  }
 
   render(recordings: StoredRecording[]): void {
     this.revokeUrls();
@@ -45,14 +70,23 @@ export class RecordingsList {
     body.className = 'card-body gap-2';
     li.appendChild(body);
 
-    // Header row: name + duration + optional voice badge.
+    // Header row: name, when it was created underneath, and the duration.
     const header = document.createElement('div');
-    header.className = 'flex items-center justify-between gap-2';
+    header.className = 'flex items-start justify-between gap-2';
+    const heading = document.createElement('div');
+    heading.className = 'flex min-w-0 flex-col';
     const title = document.createElement('span');
     title.className = 'font-medium text-sm truncate';
     title.textContent = rec.name;
     title.title = rec.name;
-    header.appendChild(title);
+    heading.appendChild(title);
+    const created = creationTime(rec);
+    const when = document.createElement('time');
+    when.className = 'text-xs opacity-60 truncate';
+    when.dateTime = created.at.toISOString();
+    when.textContent = `${created.label} ${formatRecordingName(created.at)}`;
+    heading.appendChild(when);
+    header.appendChild(heading);
 
     const meta = document.createElement('span');
     meta.className = 'text-xs opacity-60 whitespace-nowrap';
@@ -118,16 +152,17 @@ export class RecordingsList {
   }
 
   private async withLoading(btn: HTMLButtonElement, action: () => Promise<void>): Promise<void> {
-    const original = btn.textContent;
+    // Keep the button's own nodes (it may hold an icon, not just text).
+    const original = [...btn.childNodes];
     btn.disabled = true;
     btn.classList.add('loading', 'loading-spinner');
-    btn.textContent = '';
+    btn.replaceChildren();
     try {
       await action();
     } finally {
       btn.disabled = false;
       btn.classList.remove('loading', 'loading-spinner');
-      btn.textContent = original;
+      btn.replaceChildren(...original);
     }
   }
 

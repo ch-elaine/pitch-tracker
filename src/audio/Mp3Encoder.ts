@@ -1,9 +1,13 @@
 /** Decodes a recorded blob and re-encodes it to MP3 entirely client-side using
  *  @breezystack/lamejs (pure JS, no WASM — bundles into the static build).
- *  Browsers cannot natively encode MP3, hence the decode -> PCM -> lamejs path. */
+ *  Browsers cannot natively encode MP3, hence the decode -> PCM -> lamejs path.
+ *
+ *  The title and recording time are written into the file as an ID3 tag, so the
+ *  time a take was made travels with the file rather than only in its name. */
 
 import { Mp3Encoder as Lame } from '@breezystack/lamejs';
 import type { Mp3Encode } from '../lib/types';
+import { buildId3Tag } from './audioMetadata';
 
 const MP3_FRAME_SIZE = 1152; // samples per MP3 frame (lamejs block size)
 
@@ -23,15 +27,17 @@ async function decodeToAudioBuffer(blob: Blob): Promise<AudioBuffer> {
   return ctx.decodeAudioData(await blob.arrayBuffer());
 }
 
-export const encodeToMp3: Mp3Encode = async (blob, kbps = 128) => {
+export const encodeToMp3: Mp3Encode = async (blob, options = {}) => {
   const audio = await decodeToAudioBuffer(blob);
   const channels = Math.min(audio.numberOfChannels, 2);
-  const encoder = new Lame(channels, audio.sampleRate, kbps);
+  const encoder = new Lame(channels, audio.sampleRate, options.kbps ?? 128);
 
   const left = floatToInt16(audio.getChannelData(0));
   const right = channels > 1 ? floatToInt16(audio.getChannelData(1)) : undefined;
 
-  const parts: Uint8Array[] = [];
+  // The tag goes first: players and our own upload path look for it there.
+  const tag = buildId3Tag(options);
+  const parts: Uint8Array[] = tag.length > 0 ? [tag] : [];
   for (let i = 0; i < left.length; i += MP3_FRAME_SIZE) {
     const l = left.subarray(i, i + MP3_FRAME_SIZE);
     const chunk = right

@@ -41,6 +41,21 @@ only when the user clicks download.
 
 ## Naming
 
+**Uploads are the exception to the naming rule:** an uploaded file keeps the
+name it was supplied with (`source: 'uploaded'`), and exports as that name with
+`.mp3`. When the file's metadata gives a recording time it is stored as
+`recordedAt` — never substituted for the name.
+
+**Every list entry shows its creation time under the name:** "Recorded …" for
+takes made here (`createdAt`) and uploads with a `recordedAt`; "Uploaded …"
+(`createdAt`) for uploads whose file carried no time. Label it as what it is.
+
+**The recording time also goes into the MP3 itself.** `Mp3Encoder` prepends an
+ID3v2.4 tag (`audioMetadata.ts`: `TIT2` title + `TDRC` recording time, UTC) so
+the time survives a rename; `readRecordedAt()` reads it back on upload (ID3
+`TDRC`, or an MP4/M4A `mvhd` creation time). A take recorded here uses its
+`createdAt`; an upload only ever uses what its own metadata said.
+
 Use `formatRecordingName(new Date())` from `src/lib/time.ts` →
 `dd.mm.yyyy-hh:mm:ss` (see [[project-architecture]]). For the actual download
 filename, replace `:` with `-` (illegal on Windows) but keep the `:` form as the

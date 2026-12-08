@@ -18,6 +18,8 @@ interface PersistedRecording {
   durationMs: number;
   gender?: StoredRecording['gender'];
   noiseReduction?: StoredRecording['noiseReduction'];
+  source?: StoredRecording['source'];
+  recordedAt?: StoredRecording['recordedAt'];
   /** Legacy records (pre-ArrayBuffer) stored the Blob directly. */
   blob?: Blob;
 }
@@ -75,12 +77,14 @@ export class IndexedDbRecordingStore implements RecordingStore {
 /** Reconstruct the in-memory record, re-wrapping stored bytes into a Blob.
  *  Falls back to a legacy `blob` field for records written before the migration. */
 function toStored(p: PersistedRecording): StoredRecording {
-  const { data, blob, gender, noiseReduction, ...rest } = p;
+  const { data, blob, gender, noiseReduction, source, recordedAt, ...rest } = p;
   const audio = data ? new Blob([data], { type: p.mimeType }) : (blob as Blob);
   return {
     ...rest,
     blob: audio,
     ...(gender ? { gender } : {}),
     ...(noiseReduction ? { noiseReduction } : {}),
+    ...(source ? { source } : {}),
+    ...(recordedAt !== undefined ? { recordedAt } : {}),
   };
 }
