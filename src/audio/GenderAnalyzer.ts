@@ -1,7 +1,8 @@
 /** Accumulates the per-frame F0 stream during a recording, then scores the voice
- *  on a continuous masculine↔androgynous↔feminine spectrum, optionally blending
- *  in a formant (Tier 2) estimate. The scoring model lives in genderModel.ts so
- *  the transparency graphs render the exact same math.
+ *  on a continuous masculine↔androgynous↔feminine spectrum from up to three
+ *  cues: pitch from the F0 stream itself, resonance and vocal weight from a
+ *  spectral analysis of the recording when there is one. The scoring model lives
+ *  in genderModel.ts so the transparency graphs render the exact same math.
  *
  *  Frames are kept with their timestamps so the same model can also be run over
  *  a sliding window (voiceTimeline.ts) — the whole-clip score answers "how does
@@ -10,13 +11,16 @@
  *  This is a perceptual ACOUSTIC heuristic — not a determination of gender
  *  identity (see the voice-gender-analysis skill). */
 
-import type { GenderResult } from '../lib/types';
-import type { FormantAnalysis } from './FormantAnalyzer';
-import { GENDER_MODEL, f0ToScore, formantsToScore, scoreToLabel } from './genderModel';
+import type { CueValues, GenderResult } from '../lib/types';
+import type { SpectralAnalysis } from './spectralFeatures';
+import { spacingToTractCm } from './spectralFeatures';
+import { GENDER_MODEL, VOICE_CUES, blendCues, cueShares, scoreCues, scoreToLabel } from './genderModel';
 import { buildVoiceTimeline } from './voiceTimeline';
 
 /** Minimum voiced frames before a result is meaningful. */
 const MIN_VOICED_FRAMES = 12;
+/** Voiced frames at which the amount of speech stops limiting confidence. */
+const FULL_CONFIDENCE_FRAMES = 100;
 
 export class GenderAnalyzer {
   /** Every analyzed frame, voiced or not, in time order. */
@@ -45,44 +49,45 @@ export class GenderAnalyzer {
 
   /**
    * Score the accumulated recording; null if too few voiced frames.
-   * @param formants  optional F1/F2 analysis (Tier 2) blended into the score.
+   * @param spectral  the recording's spectral analysis, for the resonance and
+   *                  vocal-weight cues; without it the result rests on pitch.
    * @param durationS clip length; defaults to the last frame's timestamp.
    */
-  analyze(formants?: FormantAnalysis | null, durationS?: number): GenderResult | null {
+  analyze(spectral?: SpectralAnalysis | null, durationS?: number): GenderResult | null {
     if (this.f0s.length < MIN_VOICED_FRAMES) return null;
 
     const sorted = [...this.f0s].sort((a, b) => a - b);
     const median = percentile(sorted, 0.5);
-    const iqr = percentile(sorted, 0.75) - percentile(sorted, 0.25);
+    const tilt = spectral?.tilt ?? undefined;
 
-    const f0Score = f0ToScore(median);
+    const values: CueValues = {
+      pitch: median,
+      ...(spectral ? { resonance: spectral.spacing } : {}),
+      ...(tilt !== undefined ? { weight: tilt } : {}),
+    };
+    const cueScores = scoreCues(values);
+    const shares = cueShares(cueScores);
+    const score = blendCues(cueScores);
 
-    // Blend in the formant score when available (higher F1/F2 ⇒ more feminine).
-    let score = f0Score;
-    let formantScore: number | undefined;
-    let method: GenderResult['method'] = 'f0';
-    let agreementConfidence = 1;
-    if (formants) {
-      formantScore = formantsToScore(formants.f1, formants.f2);
-      score = GENDER_MODEL.f0Weight * f0Score + (1 - GENDER_MODEL.f0Weight) * formantScore;
-      method = 'f0+formants';
-      // The two cues agreeing is itself evidence; disagreement lowers confidence.
-      agreementConfidence = 1 - Math.abs(f0Score - formantScore) / 2;
+    // Confidence: enough voiced speech, enough of the cues, and cues that agree.
+    let coverage = 0;
+    let disagreement = 0;
+    for (const cue of VOICE_CUES) {
+      const cueScore = cueScores[cue];
+      if (cueScore === undefined) continue;
+      coverage += GENDER_MODEL.cues[cue].weight;
+      disagreement += (shares[cue] ?? 0) * Math.abs(cueScore - score);
     }
-
-    // Confidence: more voiced frames, tighter pitch spread, and cue agreement.
-    const countConfidence = Math.min(1, this.f0s.length / 100);
-    const spreadConfidence = Math.max(0, 1 - iqr / 120);
-    const confidence = round2(
-      0.4 * countConfidence + 0.3 * spreadConfidence + 0.3 * agreementConfidence,
-    );
+    const amount = Math.min(1, this.f0s.length / FULL_CONFIDENCE_FRAMES);
+    const agreement = Math.max(0, 1 - disagreement);
+    const confidence = round2(0.4 * amount + 0.3 * coverage + 0.3 * agreement);
 
     const timeline = buildVoiceTimeline({
       times: this.times,
       pitches: this.pitches,
       durationS: durationS ?? this.times[this.times.length - 1] ?? 0,
-      ...(formants ? { formantTrack: formants.track } : {}),
-      ...(formantScore !== undefined ? { fallbackFormantScore: formantScore } : {}),
+      fallback: cueScores,
+      ...(spectral ? { spectralTrack: spectral.track } : {}),
     });
 
     return {
@@ -90,15 +95,18 @@ export class GenderAnalyzer {
       label: scoreToLabel(score),
       confidence,
       medianF0: Math.round(median),
-      method,
-      // Only the medians: the per-frame track would bloat persisted records.
-      ...(formants ? { formants: { f1: formants.f1, f2: formants.f2 } } : {}),
-      breakdown: {
-        f0Samples: [...this.f0s],
-        f0Score,
-        ...(formantScore !== undefined ? { formantScore } : {}),
-        timeline,
-      },
+      // Only the medians: the per-frame track would bloat the result.
+      ...(spectral
+        ? {
+            resonance: {
+              formants: spectral.formants,
+              spacing: spectral.spacing,
+              tractCm: spacingToTractCm(spectral.spacing),
+            },
+          }
+        : {}),
+      ...(tilt !== undefined ? { tilt } : {}),
+      breakdown: { f0Samples: [...this.f0s], cueScores, timeline },
     };
   }
 }

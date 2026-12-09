@@ -1,36 +1,89 @@
 /** Single source of truth for the voice-character model: the constants and the
  *  scoring functions. Both GenderAnalyzer (compute) and the transparency graphs
- *  (display) import from here, so the visuals can never drift from the math. */
+ *  (display) import from here, so the visuals can never drift from the math.
+ *
+ *  Each cue is scored on its own from -1 (masculine-typical) to +1
+ *  (feminine-typical), and the result is the weighted average of the cues that
+ *  could be measured. No single cue can therefore carry the result further than
+ *  its weight: a voice whose cues disagree lands in between, which is how such
+ *  voices are heard.
+ *
+ *  The centres, spreads and weights were set with scripts/evaluate-voice.mjs on
+ *  labelled speech (see the readme for the numbers). */
+
+import type { CueValues, VoiceCue } from '../lib/types';
+
+/** The order cues are listed in wherever they are shown. */
+export const VOICE_CUES: readonly VoiceCue[] = ['pitch', 'resonance', 'weight'];
+
+export interface CueModel {
+  /** The measurement that reads as neutral (score 0). */
+  center: number;
+  /** Distance from the centre at which the score reaches tanh(1) ≈ ±0.76. */
+  spread: number;
+  /** Share of the result when every cue is available. They sum to 1. */
+  weight: number;
+}
 
 export const GENDER_MODEL = {
-  /** Hz center of the androgynous band; F0 tails saturate toward male/female. */
-  androgynousCenter: 170,
-  /** Logistic spread (Hz) controlling how quickly the F0 score saturates. */
-  scoreSpread: 35,
   /** |score| below this reads as androgynous. */
   androgynousBand: 0.33,
-  /** Weight of the F0 score vs. the formant score when both are available. */
-  f0Weight: 0.6,
-  /** Formant centers/spreads (Hz), roughly midway between adult male/female means. */
-  f1Center: 600,
-  f1Spread: 120,
-  f2Center: 1650,
-  f2Spread: 350,
-} as const;
+  cues: {
+    /** Median F0 (Hz): the centre of the androgynous band; the tails saturate. */
+    pitch: { center: 165, spread: 35, weight: 0.5 },
+    /** Formant spacing (Hz) — wider spacing is a shorter vocal tract. 1080 Hz
+     *  corresponds to 16.2 cm. */
+    resonance: { center: 1080, spread: 60, weight: 0.45 },
+    /** H1*–H2* (dB): how far the first harmonic stands above the second. The
+     *  groups overlap widely on this one, hence the small weight. */
+    weight: { center: 4, spread: 3.5, weight: 0.05 },
+  },
+} as const satisfies { androgynousBand: number; cues: Record<VoiceCue, CueModel> };
 
 export type GenderLabel = 'Male' | 'Androgynous' | 'Female';
 
-/** F0 (Hz) → -1..+1 score (lower = masculine-typical, higher = feminine-typical). */
-export function f0ToScore(hz: number): number {
-  return Math.tanh((hz - GENDER_MODEL.androgynousCenter) / GENDER_MODEL.scoreSpread);
+/** A cue's measurement → -1..+1 (lower = masculine-typical, higher = feminine-typical). */
+export function cueScore(cue: VoiceCue, value: number): number {
+  const { center, spread } = GENDER_MODEL.cues[cue];
+  return Math.tanh((value - center) / spread);
 }
 
-/** F1/F2 (Hz) → -1..+1 score (higher formants = more feminine-typical). */
-export function formantsToScore(f1: number, f2: number): number {
-  const combined =
-    0.5 * ((f1 - GENDER_MODEL.f1Center) / GENDER_MODEL.f1Spread) +
-    0.5 * ((f2 - GENDER_MODEL.f2Center) / GENDER_MODEL.f2Spread);
-  return Math.tanh(combined);
+/** F0 (Hz) → -1..+1 score. */
+export function f0ToScore(hz: number): number {
+  return cueScore('pitch', hz);
+}
+
+/** Score every measurement that is present. */
+export function scoreCues(values: CueValues): CueValues {
+  const scores: CueValues = {};
+  for (const cue of VOICE_CUES) {
+    const value = values[cue];
+    if (value !== undefined) scores[cue] = cueScore(cue, value);
+  }
+  return scores;
+}
+
+/** Each available cue's share of the blended score (they sum to 1). A cue that
+ *  could not be measured hands its share to the others in proportion. */
+export function cueShares(scores: CueValues): CueValues {
+  let total = 0;
+  for (const cue of VOICE_CUES) {
+    if (scores[cue] !== undefined) total += GENDER_MODEL.cues[cue].weight;
+  }
+  const shares: CueValues = {};
+  if (total === 0) return shares;
+  for (const cue of VOICE_CUES) {
+    if (scores[cue] !== undefined) shares[cue] = GENDER_MODEL.cues[cue].weight / total;
+  }
+  return shares;
+}
+
+/** Weighted average of the cue scores that are present; 0 when none are. */
+export function blendCues(scores: CueValues): number {
+  const shares = cueShares(scores);
+  let blended = 0;
+  for (const cue of VOICE_CUES) blended += (shares[cue] ?? 0) * (scores[cue] ?? 0);
+  return blended;
 }
 
 export function scoreToLabel(score: number): GenderLabel {
@@ -39,12 +92,11 @@ export function scoreToLabel(score: number): GenderLabel {
   return 'Androgynous';
 }
 
-/** The F0 (Hz) values where the score crosses the androgynous-band thresholds —
- *  used to color the pitch histogram into male / androgynous / female regions. */
+/** The F0 (Hz) values where the pitch score crosses the androgynous-band
+ *  thresholds — used to color the pitch graphs into male / androgynous / female
+ *  regions. */
 export function f0BandThresholds(): { maleMax: number; femaleMin: number } {
-  const half = Math.atanh(GENDER_MODEL.androgynousBand) * GENDER_MODEL.scoreSpread;
-  return {
-    maleMax: GENDER_MODEL.androgynousCenter - half,
-    femaleMin: GENDER_MODEL.androgynousCenter + half,
-  };
+  const { center, spread } = GENDER_MODEL.cues.pitch;
+  const half = Math.atanh(GENDER_MODEL.androgynousBand) * spread;
+  return { maleMax: center - half, femaleMin: center + half };
 }

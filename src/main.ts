@@ -18,7 +18,7 @@ import { PitchStabilizer } from './audio/PitchStabilizer';
 import { PitchReadout } from './audio/PitchReadout';
 import { VolumeMeter } from './audio/VolumeMeter';
 import { GenderAnalyzer } from './audio/GenderAnalyzer';
-import { FormantAnalyzer } from './audio/FormantAnalyzer';
+import { SpectralAnalyzer } from './audio/SpectralAnalyzer';
 import { OfflineAnalyzer } from './audio/OfflineAnalyzer';
 import { encodeToMp3 } from './audio/Mp3Encoder';
 import { probeDurationS, readRecordedAt } from './audio/audioMetadata';
@@ -40,7 +40,7 @@ function bootstrap(): void {
   const palette = new Palette();
   const capture = new AudioCapture();
   const view = new RecorderView();
-  const formant = new FormantAnalyzer();
+  const spectral = new SpectralAnalyzer();
 
   // `list` and `controller` reference each other; the handlers defer to the
   // controller, which is constructed immediately after. Explicit annotations
@@ -59,8 +59,8 @@ function bootstrap(): void {
     readout: new PitchReadout(),
     volume: new VolumeMeter(),
     gender: new GenderAnalyzer(),
-    formant,
-    offline: new OfflineAnalyzer(formant),
+    spectral,
+    offline: new OfflineAnalyzer(spectral),
     store: new IndexedDbRecordingStore(),
     encodeMp3: encodeToMp3,
     readRecordedAt,

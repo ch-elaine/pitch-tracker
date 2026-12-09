@@ -27,7 +27,7 @@ export class GenderGauge {
   private readonly label = byId('gender-label');
   private readonly f0 = byId('gender-f0');
   private readonly confidence = byId('gender-confidence');
-  private readonly formants = byId('gender-formants');
+  private readonly basis = byId('gender-basis');
   private readonly timeline: VoiceTimeline;
 
   constructor(palette: Palette) {
@@ -37,17 +37,13 @@ export class GenderGauge {
   /**
    * @param durationS clip length, so the timeline's axis matches the graphs above.
    * @param source    where the result came from — a live session has no audio
-   *                  file to measure formants on, which the card should say.
+   *                  file to measure resonance on, which the card should say.
    */
   show(result: GenderResult, durationS: number, source: 'recording' | 'live' = 'recording'): void {
     this.label.textContent = result.label;
     this.f0.textContent = String(result.medianF0);
     this.confidence.textContent = `${Math.round(result.confidence * 100)}%`;
-    this.formants.textContent = result.formants
-      ? `Formants F1/F2: ${result.formants.f1} / ${result.formants.f2} Hz · pitch + formant analysis`
-      : source === 'live'
-        ? 'Pitch-only analysis — formants are measured from a saved recording, not live'
-        : 'Pitch-only analysis (formants unavailable for this clip)';
+    this.basis.textContent = describeBasis(result, source);
 
     const points = result.breakdown?.timeline ?? [];
     setVisible(this.timelineBlock, true);
@@ -60,7 +56,7 @@ export class GenderGauge {
     this.label.textContent = 'Not enough voice';
     this.f0.textContent = '—';
     this.confidence.textContent = '—';
-    this.formants.textContent = '';
+    this.basis.textContent = '';
     this.timeline.clear();
     setVisible(this.timelineBlock, false);
     setVisible(this.shareBlock, false);
@@ -110,4 +106,17 @@ export class GenderGauge {
         PARTS.map((part, i) => `${part.name} ${percents[i] ?? 0}%`).join(', '),
     );
   }
+}
+
+/** One line saying which cues the result rests on. */
+function describeBasis(result: GenderResult, source: 'recording' | 'live'): string {
+  if (!result.resonance) {
+    return source === 'live'
+      ? 'Based on pitch only — resonance and vocal weight are measured from a saved recording, not live'
+      : 'Based on pitch only (too little clear speech to measure resonance)';
+  }
+  const resonance = `resonance (vocal tract ≈ ${result.resonance.tractCm.toFixed(1)} cm)`;
+  return result.tilt === undefined
+    ? `Based on pitch and ${resonance}`
+    : `Based on pitch, ${resonance} and vocal weight`;
 }

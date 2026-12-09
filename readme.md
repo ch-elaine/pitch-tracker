@@ -19,8 +19,9 @@ hosted for free on **GitHub Pages**.
 - 🔊 **Live volume meter + graph** (RMS / dBFS) with clipping warning.
 - 🚻 **Voice character analysis** after recording — a timeline showing which parts of
   the take sound more masculine or more feminine, how the voiced time divides
-  between the three zones, and an overall result from pitch (and optionally
-  formant) statistics.
+  between the three zones, and an overall result from three cues: pitch,
+  resonance (vocal-tract length, from formants F1–F4) and vocal weight. See
+  [Voice-character model](#voice-character-model).
 - 🔇 **Noise reduction** in four levels (Off / Low / Medium / High): a rumble filter,
   an adaptive noise gate, and the browser's own microphone noise suppression.
 - 📤 **Upload an audio file** (MP3, WAV, M4A, OGG, WebM, … up to 10 minutes) to get
@@ -38,8 +39,9 @@ hosted for free on **GitHub Pages**.
 - 📲 **Installable PWA** — works fully offline (service worker precaches the app)
   and can be installed to the home screen / desktop.
 
-> The gender analysis is a perceptual **acoustic heuristic** (pitch/resonance on a
-> feminine–masculine spectrum). It is **not** a measure of a person's gender identity.
+> The gender analysis is a perceptual **acoustic heuristic** (pitch, resonance and
+> vocal weight on a feminine–masculine spectrum). It is **not** a measure of a
+> person's gender identity.
 
 ## Tech stack
 
@@ -101,6 +103,63 @@ implementation:
 | `ui-daisyui-responsive` | Tailwind/DaisyUI setup, components, responsive/a11y |
 | `github-pages-deploy` | Static build + GitHub Pages deployment |
 
+## Voice-character model
+
+The result is a score from −1 (masculine-typical) through 0 (androgynous) to +1
+(feminine-typical). Each cue is scored on its own and the result is their
+weighted average; a cue that could not be measured hands its share to the
+others. Everything lives in [`src/audio/genderModel.ts`](src/audio/genderModel.ts).
+
+| Cue | What is measured | Neutral at | Weight |
+|-----|------------------|------------|--------|
+| Pitch | Median fundamental frequency of the voiced frames | 165 Hz | 0.50 |
+| Resonance | Spacing of formants F1–F4 on voiced frames, which gives the length of the vocal tract | 1080 Hz apart (16.2 cm) | 0.45 |
+| Vocal weight | H1\*–H2\*: how far the first harmonic stands above the second, with the formants' boost removed | 4 dB | 0.05 |
+
+Resonance and vocal weight are measured on the saved audio, so a **Live**
+session, which keeps none, is scored on pitch alone.
+
+### How the numbers were set
+
+`npm run evaluate:voice -- labels.csv` runs the app's own analysis over a set of
+labelled recordings (see the header of
+[`scripts/evaluate-voice.mjs`](scripts/evaluate-voice.mjs) for the CSV format; it
+needs `ffmpeg`). It reports how well each cue separates the two groups, how the
+model as it stands scores the set, and which centres, spreads and weights the
+set suggests.
+
+The current constants come from 480 clips of 20–50 s by 80 speakers (40 labelled
+male, 40 female) cut from the `dev-clean` and `test-clean` parts of
+[LibriSpeech](https://www.openslr.org/12) — read English audiobooks. For each
+speaker, consecutive utterances (in file-name order) were joined until a clip
+reached 20 s, and the first six such clips kept. The audio is not part of this
+repository.
+
+| On that set | Masculine | Feminine | AUC |
+|-------------|-----------|----------|-----|
+| Pitch | 126 ± 27 Hz | 198 ± 23 Hz | 0.962 |
+| Resonance (formant spacing) | 1016 ± 42 Hz (17.2 cm) | 1136 ± 42 Hz (15.4 cm) | 0.980 |
+| Vocal weight | 2.8 ± 3.3 dB | 5.4 ± 3.7 dB | 0.720 |
+
+| Model | Right side of neutral | AUC | Named Male / Female as labelled | Named Androgynous | Named the opposite |
+|-------|-----------------------|-----|---------------------------------|-------------------|--------------------|
+| Before: pitch + F1/F2 | 92.9% | 0.970 | 76.9% | 20.4% | 2.7% |
+| Now: pitch + resonance + weight | 96.5% | 0.989 | 87.7% | 11.0% | 1.3% |
+
+What that does and does not show:
+
+- Nearly all of the gain is resonance. With weights refitted on four fifths of
+  the speakers and tested on the rest, pitch + resonance scored 95.4% (AUC
+  0.988) and adding vocal weight 95.0% (AUC 0.987) — no measurable difference,
+  which is why weight carries only 5%.
+- A fourth cue, how wide a pitch range the speech covers, was measured and left
+  out: on this set it did not separate the groups in any form tried (AUC 0.43
+  for the 10th–90th percentile range in semitones).
+- The labels are speaker sex in read speech from one corpus. They can place the
+  line between typically masculine and typically feminine voices; they say
+  nothing about how wide the androgynous band should be, which remains a design
+  choice (a score within ±0.33).
+
 ## Deployment
 
 Build with Vite and publish `dist/` to GitHub Pages (a ready-to-use Actions
@@ -119,6 +178,9 @@ All notable changes are documented here. Format based on
 ### [Unreleased]
 
 #### Added
+- **2026-12-09** — `npm run evaluate:voice` (`scripts/evaluate-voice.mjs`): scores
+  a folder of labelled recordings with the app's own analysis and proposes model
+  constants from them.
 - **2026-12-08** — Upload. An **Upload** button on the recordings card takes an
   audio file from the device, runs it through the same offline pipeline as
   Preview, stores it alongside the recordings (`source: 'uploaded'`), and loads
@@ -167,6 +229,20 @@ All notable changes are documented here. Format based on
   mistaken for a hum.
 
 #### Changed
+- **2026-12-09** — Voice-character model rebuilt around three cues. Resonance is
+  now vocal-tract length from the spacing of formants F1–F4 (LPC roots instead
+  of envelope peaks, voiced frames only) rather than raw F1/F2, which mostly
+  followed the vowels being spoken; vocal weight (H1\*–H2\*) is new. Centres and
+  weights were set on labelled speech — pitch 0.50, resonance 0.45, weight 0.05 —
+  and the neutral pitch moved from 170 Hz to 165 Hz, which also shifts the shaded
+  ranges on the pitch graph by 5 Hz. On the evaluation set the share of clips
+  named Male / Female as labelled went from 76.9% to 87.7% (see
+  [Voice-character model](#voice-character-model)). "How this was calculated"
+  shows the new cues: vocal-tract length and vocal weight on the masculine→feminine
+  scale, the measured F1–F4, and a score row per cue. `FormantAnalyzer` is
+  replaced by `SpectralAnalyzer` (decoding) + `spectralFeatures.ts` (pure DSP).
+  Badges on recordings saved before this change keep the old model's label;
+  Preview shows the new one.
 - **2026-12-09** — Date format. Recording names, the "Recorded …" / "Uploaded …"
   line under each entry and MP3 download names now read `9-23-2026, 11.36.23 AM`
   (month-day-year, 12-hour clock) instead of `23.09.2026-11:36:23`. Takes already
@@ -193,6 +269,9 @@ All notable changes are documented here. Format based on
   link, and the readme's license section).
 
 #### Fixed
+- **2026-12-09** — The graphs under "How this was calculated" kept the previous
+  theme's colors (dark text on a dark panel) when the theme was switched while a
+  result was showing.
 - **2026-12-08** — The pulsing "recording" dot next to the status line was visible
   while idle (its `hidden` class was overridden by a second display utility).
 
@@ -310,5 +389,5 @@ All notable changes are documented here. Format based on
   requirements.
 
 #### Planned
-- Move MP3 encoding (and LPC formant analysis) to a Web Worker for long recordings.
+- Move MP3 encoding (and the spectral analysis) to a Web Worker for long recordings.
 - Storage-usage display (`navigator.storage.estimate()`).

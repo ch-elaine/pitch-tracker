@@ -3,31 +3,35 @@
  *
  *  Every `hopS` seconds the same model as the overall result (genderModel.ts) is
  *  applied to a window centred on that moment: the window's median F0 gives the
- *  pitch score, its median F1/F2 the formant score, and the two are blended with
- *  the model's own weights. Windows with too little voiced audio score null and
- *  are drawn as gaps.
+ *  pitch score, its median formant spacing the resonance score, its median
+ *  H1*–H2* the vocal-weight score, and they are blended with the model's own
+ *  weights. Windows with too little voiced audio score null and are drawn as
+ *  gaps.
  *
  *  A window holds only a handful of syllables, so this is noisier than the
- *  whole-clip estimate — formants especially shift with which vowels were
- *  spoken. They therefore get a wider window than pitch. Pure functions. */
+ *  whole-clip estimate — the spectral cues especially shift with which sounds
+ *  were spoken. They therefore get a wider window than pitch, and a window that
+ *  cannot measure a cue itself borrows the whole clip's score for it.
+ *  Pure functions. */
 
-import type { VoiceTimelinePoint } from '../lib/types';
-import type { FormantFrame } from './FormantAnalyzer';
-import { GENDER_MODEL, f0ToScore, formantsToScore, scoreToLabel } from './genderModel';
+import type { CueValues, VoiceTimelinePoint } from '../lib/types';
+import { formantSpacing, medianFormants, medianTilt, type SpectralFrame } from './spectralFeatures';
+import { blendCues, cueScore, scoreToLabel } from './genderModel';
 
 export const TIMELINE = {
   /** Spacing of timeline points (s). */
   hopS: 0.1,
   /** Width of the pitch window (s). */
   pitchWindowS: 1,
-  /** Width of the formant window (s) — wider, to average over several vowels. */
-  formantWindowS: 2,
+  /** Width of the spectral window (s) — wider, to average over several vowels. */
+  spectralWindowS: 2,
   /** A window needs at least this many voiced frames… */
   minVoicedFrames: 5,
   /** …making up at least this share of its frames. */
   minVoicedFraction: 0.2,
-  /** Formant frames needed before a window uses its own formants. */
-  minFormantFrames: 4,
+  /** Spectral frames needed before a window uses its own resonance and weight
+   *  (about a third of a second of vowels). */
+  minSpectralFrames: 15,
 } as const;
 
 export interface TimelineInput {
@@ -35,23 +39,24 @@ export interface TimelineInput {
   times: readonly number[];
   /** F0 for each frame, null where unvoiced. Same length as `times`. */
   pitches: readonly (number | null)[];
-  /** Per-frame formants, ascending in time. Omit for a pitch-only timeline. */
-  formantTrack?: readonly FormantFrame[];
-  /** Whole-clip formant score, used by windows with too few formant frames. */
-  fallbackFormantScore?: number;
+  /** Per-frame spectral measurements, ascending in time. Omit for a timeline
+   *  without window-by-window resonance and weight. */
+  spectralTrack?: readonly SpectralFrame[];
+  /** Whole-clip cue scores, used for the cues a window cannot measure itself. */
+  fallback?: CueValues;
   durationS: number;
 }
 
 export function buildVoiceTimeline(input: TimelineInput): VoiceTimelinePoint[] {
-  const { times, pitches, formantTrack, fallbackFormantScore, durationS } = input;
+  const { times, pitches, spectralTrack, fallback, durationS } = input;
   const points: VoiceTimelinePoint[] = [];
   const steps = Math.floor(durationS / TIMELINE.hopS);
 
   // Window edges only ever move forward, so each cursor sweeps its array once.
   let pLo = 0;
   let pHi = 0;
-  let fLo = 0;
-  let fHi = 0;
+  let sLo = 0;
+  let sHi = 0;
 
   for (let k = 0; k <= steps; k++) {
     const t = k * TIMELINE.hopS;
@@ -76,27 +81,22 @@ export function buildVoiceTimeline(input: TimelineInput): VoiceTimelinePoint[] {
     }
 
     const f0 = median(voiced);
-    let score = f0ToScore(f0);
+    const scores: CueValues = { ...fallback, pitch: cueScore('pitch', f0) };
 
-    let formantScore = fallbackFormantScore;
-    if (formantTrack) {
-      const fFrom = t - TIMELINE.formantWindowS / 2;
-      const fTo = t + TIMELINE.formantWindowS / 2;
-      while (fLo < formantTrack.length && (formantTrack[fLo]?.t ?? 0) < fFrom) fLo++;
-      while (fHi < formantTrack.length && (formantTrack[fHi]?.t ?? 0) <= fTo) fHi++;
-      if (fHi - fLo >= TIMELINE.minFormantFrames) {
-        const window = formantTrack.slice(fLo, fHi);
-        formantScore = formantsToScore(
-          median(window.map((f) => f.f1)),
-          median(window.map((f) => f.f2)),
-        );
+    if (spectralTrack) {
+      const sFrom = t - TIMELINE.spectralWindowS / 2;
+      const sTo = t + TIMELINE.spectralWindowS / 2;
+      while (sLo < spectralTrack.length && (spectralTrack[sLo]?.t ?? 0) < sFrom) sLo++;
+      while (sHi < spectralTrack.length && (spectralTrack[sHi]?.t ?? 0) <= sTo) sHi++;
+      const window = spectralTrack.slice(sLo, sHi);
+      if (window.length >= TIMELINE.minSpectralFrames) {
+        scores.resonance = cueScore('resonance', formantSpacing(medianFormants(window)));
+        const tilt = medianTilt(window);
+        if (tilt !== null) scores.weight = cueScore('weight', tilt);
       }
     }
-    if (formantScore !== undefined) {
-      score = GENDER_MODEL.f0Weight * score + (1 - GENDER_MODEL.f0Weight) * formantScore;
-    }
 
-    points.push({ t, score, f0 });
+    points.push({ t, score: blendCues(scores), f0 });
   }
   return points;
 }

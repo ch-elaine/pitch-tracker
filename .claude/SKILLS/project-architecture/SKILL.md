@@ -32,7 +32,10 @@ src/
     AudioCapture.ts        # getUserMedia + AudioContext graph (see audio-capture)
     PitchDetector.ts       # frequency estimation (see pitch-detection)
     VolumeMeter.ts         # RMS/dBFS (see volume-detection)
-    GenderAnalyzer.ts      # post-record F0/formant scoring (see voice-gender-analysis)
+    GenderAnalyzer.ts      # post-record voice scoring (see voice-gender-analysis)
+    genderModel.ts         # the scoring model's constants + functions
+    spectralFeatures.ts    # pure DSP: formants F1–F4, formant spacing, H1*–H2*
+    SpectralAnalyzer.ts    # decodes a clip and runs spectralFeatures on it
     Mp3Encoder.ts          # PCM -> MP3 (see audio-storage-mp3)
   storage/
     RecordingStore.ts      # IndexedDB CRUD for recordings (see audio-storage-mp3)
@@ -46,6 +49,8 @@ src/
     notes.ts               # Hz <-> musical note helpers
     time.ts                # filename + timestamp formatting
     types.ts               # shared interfaces
+scripts/
+  evaluate-voice.mjs       # scores labelled recordings with the app's own analysis
 index.html
 ```
 

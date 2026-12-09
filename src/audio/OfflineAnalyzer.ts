@@ -5,7 +5,10 @@
  *  data — the audio file is the source of truth.
  *
  *  The pipeline mirrors the live loop step for step — same frame rate, same
- *  rumble filter, same noise gate — so a preview shows what recording showed. */
+ *  rumble filter, same noise gate — so a preview shows what recording showed.
+ *
+ *  The frame loop itself (`trackFrames`) is pure, so the evaluation script can
+ *  run it on PCM it decoded some other way. */
 
 import type { GenderResult } from '../lib/types';
 import { PitchDetector } from './PitchDetector';
@@ -14,32 +17,36 @@ import { VolumeMeter } from './VolumeMeter';
 import { GenderAnalyzer } from './GenderAnalyzer';
 import { NoiseGate } from './NoiseGate';
 import { createRumbleFilter, type NoiseProfile } from './noiseReduction';
-import type { FormantAnalyzer } from './FormantAnalyzer';
+import type { SpectralAnalyzer } from './SpectralAnalyzer';
 
-export interface PreviewData {
+/** The per-frame series of a take, as the live graphs would have drawn them. */
+export interface FrameSeries {
   /** Timestamp (s) of each frame; the series below are parallel to it. */
   times: number[];
   pitch: (number | null)[];
   volume: number[];
   /** Noise-gate threshold (dBFS) per frame; null while off or still learning. */
   gate: (number | null)[];
+}
+
+export interface PreviewData extends FrameSeries {
   durationS: number;
   gender: GenderResult | null;
   /** Representative loudness (median dBFS) for the summary readout. */
   medianDb: number;
 }
 
-const SAMPLE_RATE = 48000;
+/** Rate (Hz) the frame loop expects its samples at. */
+export const SAMPLE_RATE = 48000;
 const FFT_SIZE = 2048;
 /** 60 frames per second of audio — the cadence of the live rAF loop, which the
  *  stabilizer's and gate's time constants are tuned for. */
 const HOP = SAMPLE_RATE / 60;
-/** Frames analyzed between yields to the event loop, so a long clip doesn't
- *  freeze the page (and the Preview button's spinner) while it is processed. */
+/** Frames analyzed between pauses (see `trackFrames`). */
 const FRAMES_PER_SLICE = 600;
 
 export class OfflineAnalyzer {
-  constructor(private readonly formant: FormantAnalyzer) {}
+  constructor(private readonly spectral: SpectralAnalyzer) {}
 
   /** @param noise the profile the take was recorded with (see noiseReduction.ts). */
   async analyze(blob: Blob, noise: NoiseProfile): Promise<PreviewData> {
@@ -48,54 +55,67 @@ export class OfflineAnalyzer {
     const mono =
       noise.rumbleCutoffHz === null ? decoded : await rumbleFilter(decoded, noise.rumbleCutoffHz);
 
-    const detector = new PitchDetector(FFT_SIZE);
-    const stabilizer = new PitchStabilizer();
-    const meter = new VolumeMeter();
     const gender = new GenderAnalyzer();
-    const gate = noise.gateMarginDb === null ? null : new NoiseGate(noise.gateMarginDb);
+    const series = await trackFrames(mono, noise.gateMarginDb, gender, yieldToEventLoop);
 
-    const times: number[] = [];
-    const pitch: (number | null)[] = [];
-    const volume: number[] = [];
-    const gateSeries: (number | null)[] = [];
-    const frame = new Float32Array(FFT_SIZE);
-
-    for (let start = 0; start + FFT_SIZE <= mono.length; start += HOP) {
-      frame.set(mono.subarray(start, start + FFT_SIZE));
-      // Stamp the frame at its end, as the live loop does (an AnalyserNode frame
-      // is the audio that just finished playing).
-      const t = (start + FFT_SIZE) / SAMPLE_RATE;
-
-      const level = meter.measure(frame);
-      const open = gate ? gate.process(level.instantDb, t * 1000) : true;
-      const raw = open ? detector.detect(frame, SAMPLE_RATE) : null;
-
-      times.push(t);
-      pitch.push(stabilizer.push(raw));
-      volume.push(level.db);
-      gateSeries.push(gate?.thresholdDb ?? null);
-      gender.collect(raw, t);
-
-      if (times.length % FRAMES_PER_SLICE === 0) await yieldToEventLoop();
-    }
-
-    let formants = null;
+    let spectral = null;
     try {
-      formants = await this.formant.analyze(blob);
+      spectral = await this.spectral.analyze(blob);
     } catch {
-      formants = null;
+      spectral = null;
     }
 
     return {
-      times,
-      pitch,
-      volume,
-      gate: gateSeries,
+      ...series,
       durationS,
-      gender: gender.analyze(formants, durationS),
-      medianDb: median(volume),
+      gender: gender.analyze(spectral, durationS),
+      medianDb: median(series.volume),
     };
   }
+}
+
+/**
+ * The live loop, run over a whole clip: level → noise gate → pitch, one frame
+ * every 1/60 s, feeding the voiced pitch into `gender` as it goes.
+ * @param mono         samples at `SAMPLE_RATE`, already rumble-filtered if the
+ *                     take's noise profile calls for it.
+ * @param gateMarginDb the noise gate's margin, or null for no gate.
+ * @param pause        awaited every few hundred frames, so a long clip doesn't
+ *                     freeze the page (and the Preview button's spinner).
+ */
+export async function trackFrames(
+  mono: Float32Array,
+  gateMarginDb: number | null,
+  gender: GenderAnalyzer,
+  pause?: () => Promise<void>,
+): Promise<FrameSeries> {
+  const detector = new PitchDetector(FFT_SIZE);
+  const stabilizer = new PitchStabilizer();
+  const meter = new VolumeMeter();
+  const gate = gateMarginDb === null ? null : new NoiseGate(gateMarginDb);
+
+  const series: FrameSeries = { times: [], pitch: [], volume: [], gate: [] };
+  const frame = new Float32Array(FFT_SIZE);
+
+  for (let start = 0; start + FFT_SIZE <= mono.length; start += HOP) {
+    frame.set(mono.subarray(start, start + FFT_SIZE));
+    // Stamp the frame at its end, as the live loop does (an AnalyserNode frame
+    // is the audio that just finished playing).
+    const t = (start + FFT_SIZE) / SAMPLE_RATE;
+
+    const level = meter.measure(frame);
+    const open = gate ? gate.process(level.instantDb, t * 1000) : true;
+    const raw = open ? detector.detect(frame, SAMPLE_RATE) : null;
+
+    series.times.push(t);
+    series.pitch.push(stabilizer.push(raw));
+    series.volume.push(level.db);
+    series.gate.push(gate?.thresholdDb ?? null);
+    gender.collect(raw, t);
+
+    if (series.times.length % FRAMES_PER_SLICE === 0) await pause?.();
+  }
+  return series;
 }
 
 async function decodeMono(blob: Blob): Promise<Float32Array<ArrayBuffer>> {

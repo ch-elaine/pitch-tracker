@@ -19,9 +19,15 @@ import { NOISE_PROFILES, type NoiseReductionLevel } from '../audio/noiseReductio
 import type { VolumeMeter } from '../audio/VolumeMeter';
 import { dbToPercent } from '../audio/VolumeMeter';
 import type { GenderAnalyzer } from '../audio/GenderAnalyzer';
-import type { FormantAnalyzer } from '../audio/FormantAnalyzer';
+import type { SpectralAnalyzer } from '../audio/SpectralAnalyzer';
 import type { OfflineAnalyzer, PreviewData } from '../audio/OfflineAnalyzer';
-import type { GenderResult, Mp3Encode, RecordingStore, StoredRecording } from '../lib/types';
+import type {
+  GenderResult,
+  GenderSummary,
+  Mp3Encode,
+  RecordingStore,
+  StoredRecording,
+} from '../lib/types';
 import type { AppState } from './AppState';
 import type { RecorderView } from '../ui/RecorderView';
 import type { PitchGraph } from '../ui/graphs/PitchGraph';
@@ -40,7 +46,7 @@ export interface RecorderDeps {
   readout: PitchReadout;
   volume: VolumeMeter;
   gender: GenderAnalyzer;
-  formant: FormantAnalyzer;
+  spectral: SpectralAnalyzer;
   offline: OfflineAnalyzer;
   store: RecordingStore;
   encodeMp3: Mp3Encode;
@@ -191,9 +197,9 @@ export class RecorderController {
     this.d.pitchGraph.showAll(durationS);
     this.d.volumeGraph.showAll(durationS);
 
-    // Estimate formants (Tier 2) from the recorded clip, then score the voice.
-    const formants = await safe(() => this.d.formant.analyze(result.blob), null);
-    const gender = this.d.gender.analyze(formants, durationS);
+    // Measure resonance and vocal weight on the recorded clip, then score the voice.
+    const spectral = await safe(() => this.d.spectral.analyze(result.blob), null);
+    const gender = this.d.gender.analyze(spectral, durationS);
     this.showGender(gender, durationS);
 
     const recording: StoredRecording = {
@@ -204,9 +210,9 @@ export class RecorderController {
       blob: result.blob,
       mimeType: result.mimeType,
       durationMs: result.durationMs,
-      // Persist only the summary — the breakdown's raw per-frame samples would
-      // bloat storage and are only needed for the live transparency panel.
-      ...(gender ? { gender: stripBreakdown(gender) } : {}),
+      // Persist only the summary — everything behind it is measured again from
+      // the audio when the take is previewed.
+      ...(gender ? { gender: summarize(gender) } : {}),
       noiseReduction: this.noiseLevel,
     };
 
@@ -236,8 +242,8 @@ export class RecorderController {
 
     this.d.pitchGraph.showAll(durationS);
     this.d.volumeGraph.showAll(durationS);
-    // Pitch-only: formants are estimated from a decoded recording, which a live
-    // session deliberately doesn't have.
+    // Pitch only: resonance and vocal weight are measured on a decoded
+    // recording, which a live session deliberately doesn't have.
     this.showGender(this.d.gender.analyze(null, durationS), durationS, 'live');
 
     this.cleanupAfterStop();
@@ -327,7 +333,7 @@ export class RecorderController {
         mimeType: file.type,
         durationMs: data.durationS * 1000,
         ...(recordedAt ? { recordedAt: recordedAt.getTime() } : {}),
-        ...(data.gender ? { gender: stripBreakdown(data.gender) } : {}),
+        ...(data.gender ? { gender: summarize(data.gender) } : {}),
         noiseReduction: level,
       };
       try {
@@ -414,10 +420,9 @@ export class RecorderController {
   }
 }
 
-/** Drop the transparency breakdown (raw samples) before persisting a result. */
-function stripBreakdown(gender: GenderResult): GenderResult {
-  const { breakdown: _breakdown, ...summary } = gender;
-  return summary;
+/** The part of a result that is stored with the recording. */
+function summarize({ score, label, confidence, medianF0 }: GenderResult): GenderSummary {
+  return { score, label, confidence, medianF0 };
 }
 
 /** Run an async producer, returning a fallback if it throws (e.g. DB blocked). */

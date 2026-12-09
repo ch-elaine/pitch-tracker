@@ -3,32 +3,52 @@
 
 import type { NoiseReductionLevel } from '../audio/noiseReduction';
 
+/** The acoustic cues the voice-character score is built from (see
+ *  audio/genderModel.ts for how each is scored and weighted):
+ *    pitch     — median fundamental frequency
+ *    resonance — vocal-tract length, from the spacing of the formants
+ *    weight    — vocal weight: how much of the energy sits in the fundamental */
+export type VoiceCue = 'pitch' | 'resonance' | 'weight';
+
+/** One number per cue, for whichever cues could be measured. */
+export type CueValues = Partial<Record<VoiceCue, number>>;
+
 /** Continuous voice-character estimate from the recording's acoustic statistics. */
 export interface GenderResult {
   /** -1 = masculine-typical … 0 = androgynous … +1 = feminine-typical. */
   score: number;
   label: 'Male' | 'Androgynous' | 'Female';
-  /** 0..1 — based on voiced-frame count, pitch dispersion, and F0/formant agreement. */
+  /** 0..1 — from how much voiced speech there was, how many of the cues could
+   *  be measured, and how well they agree with each other. */
   confidence: number;
   /** Median fundamental frequency (Hz) across voiced frames. */
   medianF0: number;
-  /** Which signals contributed to the score. */
-  method: 'f0' | 'f0+formants';
-  /** Median formant frequencies (Hz), present when formant analysis succeeded. */
-  formants?: { f1: number; f2: number };
+  /** Resonance, present when the recording's spectrum could be analyzed. */
+  resonance?: {
+    /** Median F1–F4 (Hz). */
+    formants: [number, number, number, number];
+    /** Average spacing between formants (Hz). */
+    spacing: number;
+    /** Length (cm) of the vocal tract that spacing corresponds to. */
+    tractCm: number;
+  };
+  /** Vocal weight as H1*–H2* (dB): higher is lighter. Present when measurable. */
+  tilt?: number;
   /** Underlying data for the transparency graphs. Omitted from persisted records
    *  (the raw per-frame samples would bloat storage); present for live display. */
   breakdown?: GenderBreakdown;
 }
 
+/** What is kept of a result alongside a stored recording — enough for the
+ *  list's badge. Everything else is measured again from the audio on Preview. */
+export type GenderSummary = Pick<GenderResult, 'score' | 'label' | 'confidence' | 'medianF0'>;
+
 /** The raw inputs behind a GenderResult, surfaced for user transparency. */
 export interface GenderBreakdown {
   /** Every voiced per-frame F0 (Hz) that fed the median. */
   f0Samples: number[];
-  /** -1..+1 sub-score from pitch alone. */
-  f0Score: number;
-  /** -1..+1 sub-score from formants, when available. */
-  formantScore?: number;
+  /** -1..+1 sub-score of each cue that could be measured. */
+  cueScores: CueValues;
   /** The same score computed over a sliding window, so the UI can show which
    *  parts of the recording sound more masculine or more feminine. */
   timeline: VoiceTimelinePoint[];
@@ -62,7 +82,7 @@ export interface StoredRecording {
   blob: Blob;
   mimeType: string;
   durationMs: number;
-  gender?: GenderResult;
+  gender?: GenderSummary;
   /** Noise-reduction level the take was analyzed with, so a preview re-runs the
    *  same pipeline. Absent on recordings made before the setting existed. */
   noiseReduction?: NoiseReductionLevel;
