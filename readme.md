@@ -28,9 +28,10 @@ hosted for free on **GitHub Pages**.
 - 💾 **Local storage** of recordings in IndexedDB (survive page reloads).
 - ⬇️ **MP3 download** — recordings exported client-side with lamejs, with the
   recording time written into the file's metadata (ID3) as well as its name.
-- 🕒 Recordings named in **`dd.mm.yyyy-hh:mm:ss`** format; uploads keep their file
-  name. Every entry shows when it was created under its name — the recording
-  time (from an upload's metadata, where it has one) or else the upload time.
+- 🕒 Recordings named by date and time, like **`9-23-2026, 11.36.23 AM`**;
+  uploads keep their file name. Every entry shows when it was created under its
+  name — the recording time (from an upload's metadata, where it has one) or
+  else the upload time.
 - 📱 **Responsive** for mobile and desktop.
 - 🌐 **Fully static** — deployable to GitHub Pages, no server.
 - 🐳 **Docker image** — the built site behind nginx, plus a containerized dev server.
@@ -166,6 +167,10 @@ All notable changes are documented here. Format based on
   mistaken for a hum.
 
 #### Changed
+- **2026-12-09** — Date format. Recording names, the "Recorded …" / "Uploaded …"
+  line under each entry and MP3 download names now read `9-23-2026, 11.36.23 AM`
+  (month-day-year, 12-hour clock) instead of `23.09.2026-11:36:23`. Takes already
+  stored under the old format are shown, and downloaded, in the new one.
 - **2026-12-08** — Pitch graph redesign. Linear Hz axis with round gridlines
   (50, 100, 150 … 350) instead of the log scale's octave values (65, 131, 262 …);
   the axis stretches in round steps when the voice goes above 350 Hz. The typical

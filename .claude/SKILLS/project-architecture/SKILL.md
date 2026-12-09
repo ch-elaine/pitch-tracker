@@ -51,19 +51,24 @@ index.html
 
 ## Naming format for recordings (hard requirement)
 
-Every recording's display name and download filename use **`dd.mm.yyyy-hh:mm:ss`**
-(24-hour, local time). Centralize this in `src/lib/time.ts`:
+Every recording's display name and download filename use
+**`M-D-YYYY, h.mm.ss AM/PM`** — e.g. `9-23-2026, 11.36.23 AM` (12-hour, local
+time; month, day and hour unpadded, minutes and seconds padded). Centralize this
+in `src/lib/time.ts`:
 
 ```ts
 export function formatRecordingName(d: Date): string {
   const p = (n: number) => String(n).padStart(2, '0');
-  return `${p(d.getDate())}.${p(d.getMonth() + 1)}.${d.getFullYear()}-${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  const h = d.getHours();
+  return `${d.getMonth() + 1}-${d.getDate()}-${d.getFullYear()}, ${h % 12 || 12}.${p(d.getMinutes())}.${p(d.getSeconds())} ${h < 12 ? 'AM' : 'PM'}`;
 }
 ```
 
-> Note: `:` is illegal in filenames on Windows. For the **downloaded file** keep
-> the displayed name but provide a filesystem-safe variant (replace `:` with `-`)
-> for the actual `download` attribute, while showing `dd.mm.yyyy-hh:mm:ss` in the UI.
+> Note: the format has no `:` or `/`, so the same string is a valid filename on
+> every platform. `toSafeFilename()` still replaces `:` for the `download`
+> attribute, because an uploaded file's own name may contain one. Takes stored
+> under the previous `dd.mm.yyyy-hh:mm:ss` names are re-named on read
+> (`RecordingStore`), from their `createdAt`.
 
 ## SOLID + clean-code conventions
 

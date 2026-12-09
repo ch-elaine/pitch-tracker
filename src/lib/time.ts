@@ -1,17 +1,30 @@
 /** Time + filename formatting helpers. Single source of truth for the
- *  `dd.mm.yyyy-hh:mm:ss` recording naming convention. */
+ *  `M-D-YYYY, h.mm.ss AM/PM` recording naming convention. */
 
 const pad2 = (n: number): string => String(n).padStart(2, '0');
 
-/** Display name for a recording, e.g. `07.06.2026-14:32:09` (local time). */
+/** Display name for a recording, e.g. `9-23-2026, 11.36.23 AM` (local time,
+ *  12-hour clock). Month, day and hour are not zero-padded; minutes and seconds
+ *  are. No `:` or `/`, so the name is also a valid file name everywhere. */
 export function formatRecordingName(d: Date): string {
+  const hours = d.getHours();
   return (
-    `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}.${d.getFullYear()}` +
-    `-${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
+    `${d.getMonth() + 1}-${d.getDate()}-${d.getFullYear()}, ` +
+    `${hours % 12 || 12}.${pad2(d.getMinutes())}.${pad2(d.getSeconds())} ` +
+    (hours < 12 ? 'AM' : 'PM')
   );
 }
 
-/** Filesystem-safe variant of a recording name (`:` is illegal on Windows). */
+/** The `dd.mm.yyyy-hh:mm:ss` names takes were given before the format changed;
+ *  such a name is still what older stored recordings carry. */
+const LEGACY_RECORDING_NAME = /^\d{2}\.\d{2}\.\d{4}-\d{2}:\d{2}:\d{2}$/;
+
+export function isLegacyRecordingName(name: string): boolean {
+  return LEGACY_RECORDING_NAME.test(name);
+}
+
+/** Filesystem-safe variant of a display name (`:` is illegal on Windows). A
+ *  recording name has none, but an uploaded file's own name may. */
 export function toSafeFilename(displayName: string, ext: string): string {
   const safe = displayName.replaceAll(':', '-');
   return `${safe}.${ext.replace(/^\./, '')}`;
@@ -19,7 +32,7 @@ export function toSafeFilename(displayName: string, ext: string): string {
 
 /** A file name without its extension (`memo.m4a` → `memo`), so exporting an
  *  uploaded file doesn't produce `memo.m4a.mp3`. Only a short alphanumeric
- *  suffix counts — the dots inside a `dd.mm.yyyy-…` name are left alone. */
+ *  suffix counts — the dots inside a `…, 11.36.23 AM` name are left alone. */
 export function stripExtension(fileName: string): string {
   return fileName.replace(/\.[a-z0-9]{1,5}$/i, '') || fileName;
 }

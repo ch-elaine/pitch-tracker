@@ -1,6 +1,6 @@
 ---
 name: audio-storage-mp3
-description: Persisting recordings in the browser (IndexedDB), listing/deleting them, encoding to MP3 with lamejs, and triggering downloads named dd.mm.yyyy-hh:mm:ss. Read before implementing RecordingStore or Mp3Encoder.
+description: Persisting recordings in the browser (IndexedDB), listing/deleting them, encoding to MP3 with lamejs, and triggering downloads named like `9-23-2026, 11.36.23 AM`. Read before implementing RecordingStore or Mp3Encoder.
 ---
 
 # Audio Storage + MP3 Export
@@ -16,7 +16,7 @@ which stores Blobs directly and holds far more.
 ```ts
 interface StoredRecording {
   id: string;          // crypto.randomUUID()
-  name: string;        // dd.mm.yyyy-hh:mm:ss  (see lib/time.ts)
+  name: string;        // M-D-YYYY, h.mm.ss AM/PM  (see lib/time.ts)
   createdAt: number;   // epoch ms
   blob: Blob;          // original recorded container (webm/mp4)
   durationMs: number;
@@ -57,13 +57,14 @@ the time survives a rename; `readRecordedAt()` reads it back on upload (ID3
 `createdAt`; an upload only ever uses what its own metadata said.
 
 Use `formatRecordingName(new Date())` from `src/lib/time.ts` →
-`dd.mm.yyyy-hh:mm:ss` (see [[project-architecture]]). For the actual download
-filename, replace `:` with `-` (illegal on Windows) but keep the `:` form as the
-UI display name:
+`M-D-YYYY, h.mm.ss AM/PM` (see [[project-architecture]]). The format has no `:`,
+so the display name is the download filename too; `toSafeFilename()` still
+replaces `:` with `-` (illegal on Windows) for uploads, whose names are the
+file's own:
 
 ```ts
-const display = '07.06.2026-14:32:09';
-const filename = display.replaceAll(':', '-') + '.mp3'; // 07.06.2026-14-32-09.mp3
+const display = '9-23-2026, 11.36.23 AM';
+const filename = toSafeFilename(display, 'mp3'); // 9-23-2026, 11.36.23 AM.mp3
 ```
 
 ## MP3 encoding (`src/audio/Mp3Encoder.ts`)

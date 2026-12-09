@@ -5,6 +5,7 @@
  *  reliably everywhere. Records are origin-scoped and local-only. */
 
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import { formatRecordingName, isLegacyRecordingName } from '../lib/time';
 import type { RecordingStore, StoredRecording } from '../lib/types';
 
 /** On-disk shape: identical to StoredRecording but with the audio held as bytes.
@@ -75,12 +76,17 @@ export class IndexedDbRecordingStore implements RecordingStore {
 }
 
 /** Reconstruct the in-memory record, re-wrapping stored bytes into a Blob.
- *  Falls back to a legacy `blob` field for records written before the migration. */
+ *  Falls back to a legacy `blob` field for records written before the migration.
+ *  A take stored under the old `dd.mm.yyyy-hh:mm:ss` name is given its name in
+ *  the current format (from `createdAt`, the same instant the old name was made
+ *  from), so every take reads the same way; the stored record is left as it is. */
 function toStored(p: PersistedRecording): StoredRecording {
   const { data, blob, gender, noiseReduction, source, recordedAt, ...rest } = p;
   const audio = data ? new Blob([data], { type: p.mimeType }) : (blob as Blob);
+  const renamed = source !== 'uploaded' && isLegacyRecordingName(p.name);
   return {
     ...rest,
+    ...(renamed ? { name: formatRecordingName(new Date(p.createdAt)) } : {}),
     blob: audio,
     ...(gender ? { gender } : {}),
     ...(noiseReduction ? { noiseReduction } : {}),

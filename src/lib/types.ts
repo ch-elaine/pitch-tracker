@@ -47,7 +47,7 @@ export interface VoiceTimelinePoint {
 /** A recording persisted in the browser. */
 export interface StoredRecording {
   id: string;
-  /** Display name: `dd.mm.yyyy-hh:mm:ss` for takes recorded here (see
+  /** Display name: `M-D-YYYY, h.mm.ss AM/PM` for takes recorded here (see
    *  lib/time.ts), the file's own name for uploads. */
   name: string;
   /** When the entry was added (epoch ms) — for a take recorded here, also when
